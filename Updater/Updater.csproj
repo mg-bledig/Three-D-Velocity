@@ -13,12 +13,20 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <TargetFrameworkProfile />
   </PropertyGroup>
+  <!-- The solution maps these projects to AnyCPU even for platform-specific game builds. -->
+  <PropertyGroup>
+    <RuntimeConfiguration>$(Configuration)</RuntimeConfiguration>
+    <RuntimePlatform>$(Platform)</RuntimePlatform>
+    <RuntimeConfiguration Condition="$(CurrentSolutionConfigurationContents.Contains('ReleaseX64|'))">ReleaseX64</RuntimeConfiguration>
+    <RuntimePlatform Condition="$(CurrentSolutionConfigurationContents.Contains('|x86'))">x86</RuntimePlatform>
+    <RuntimePlatform Condition="$(CurrentSolutionConfigurationContents.Contains('|x64'))">x64</RuntimePlatform>
+  </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>x86</PlatformTarget>
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
     <Optimize>false</Optimize>
-    <OutputPath>..\TDV\Three-D-Velocity-Binaries\</OutputPath>
+    <OutputPath>..\artifacts\$(RuntimeConfiguration)\$(RuntimePlatform)\</OutputPath>
     <DefineConstants>TRACE;DEBUG</DefineConstants>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
@@ -27,7 +35,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugType>portable</DebugType>
     <Optimize>true</Optimize>
-    <OutputPath>..\TDV\Three-D-Velocity-Binaries\</OutputPath>
+    <OutputPath>..\artifacts\$(RuntimeConfiguration)\$(RuntimePlatform)\</OutputPath>
     <DefineConstants>
     </DefineConstants>
     <ErrorReport>none</ErrorReport>
