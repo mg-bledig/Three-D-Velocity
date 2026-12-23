@@ -592,7 +592,7 @@ namespace TDV
 							OggBuffer prompt = null;
 							Common.executeSvOrSr(() =>
 							{
-								DSound.loadOgg(DSound.NSoundPath + "\\kmp1.ogg");
+								prompt = DSound.loadOgg(DSound.NSoundPath + "\\kmp1.ogg");
 								prompt.play();
 							}, () => SapiSpeech.speak("Press the modifier you would like to assign to this action; press ENTER for none.", SapiSpeech.SpeakFlag.interruptable), Options.menuVoiceMode);
 							while (DXInput.isKeyHeldDown()) {
