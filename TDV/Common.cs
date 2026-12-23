@@ -1124,20 +1124,38 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 
 		public static void saveGame(int slot)
 		{
-			BinaryWriter w = new BinaryWriter(new FileStream(Addendums.File.appPath
-			  + String.Format("\\mission_save{0}.tdv", slot), FileMode.Create));
 			Holder h = Interaction.holderAt(1);
 			while (!h.haulted)
 				Thread.Sleep(100);
-			w.Write(float.Parse(applicationVersion, CultureInfo.InvariantCulture.NumberFormat));
-			Mission.save(w);
-			w.Write(Interaction.length);
-			//Only save objects; don't save projectiles,
-			//since each object will save its own projectiles.
-			foreach (String s in Interaction.getAllNonWeaponIDs())
-				Interaction.objectAt(s).save(w);
-			w.Flush();
-			w.Close();
+
+			string file = Path.Combine(Addendums.File.appPath, String.Format("mission_save{0}.tdv", slot));
+			string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			// Keep the old slot intact until the entire replacement is closed.
+			var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+			try {
+				using (stream)
+				using (var w = new BinaryWriter(stream)) {
+					w.Write(float.Parse(applicationVersion, CultureInfo.InvariantCulture.NumberFormat));
+					Mission.save(w);
+					w.Write(Interaction.length);
+					//Only save objects; don't save projectiles,
+					//since each object will save its own projectiles.
+					foreach (String s in Interaction.getAllNonWeaponIDs())
+						Interaction.objectAt(s).save(w);
+					w.Flush();
+					stream.Flush(true);
+				}
+				if (File.Exists(file))
+					File.Replace(temp, file, null);
+				else
+					File.Move(temp, file);
+			} catch {
+				// Cleanup must not hide the original save failure.
+				try { File.Delete(temp); }
+				catch (IOException) { }
+				catch (UnauthorizedAccessException) { }
+				throw;
+			}
 		}
 
 		public static bool loadGame(int slot)
