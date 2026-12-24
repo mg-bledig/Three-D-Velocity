@@ -1,6 +1,13 @@
 # What's New
 On this page you'll find a list of all updates made to Three-D Velocity since it's open-source push on January 21, 2017. The binary distribution incorporates all of the changes listed here. The Master branch might be ahead of this change log.
 
+## Unreleased
+
+- Builds now go to configuration-specific folders under `artifacts`, keeping the original binaries and game data intact.
+- Fixed a crash when remapping keyboard controls with recorded self-voicing.
+- A failed save write leaves the previous save in the slot intact.
+- The game checks mission saves before loading. If it rejects a damaged or incompatible save, the current mission remains playable.
+
 ## 2.44, released on 09/10/2019
 
 ### Added

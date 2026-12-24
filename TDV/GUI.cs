@@ -1236,10 +1236,10 @@ namespace TDV
 				Mission.isMission = true;
 				return true;
 			}
-			DSound.playAndWait(DSound.NSoundPath + "\\ldne.wav");
 			Options.loadedFromMainMenu = false;
 			Options.mode = oldMode;
 			Options.isPlayingOnline = oldIsPlayingOnline;
+			SapiSpeech.playOrSpeakMenu(DSound.NSoundPath + "\\ldne.wav", "Could not load the saved game.");
 			return false;
 		}
 

@@ -3023,7 +3023,10 @@ weapon.firingRange);
 							+ 1;
 						if (slotLoad == 0)
 							break;
-						Common.loadGame(slotLoad);
+						if (!Common.loadGame(slotLoad)) {
+							SapiSpeech.playOrSpeakMenu(DSound.NSoundPath + "\\ldne.wav", "Could not load the saved game.");
+							break;
+						}
 						exitCode = true;
 						break;
 

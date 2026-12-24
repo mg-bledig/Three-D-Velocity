@@ -1158,84 +1158,149 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			}
 		}
 
+		// Loading creates live objects and starts input. Walk the 2.4x records first,
+		// including variable-length strings, routes and projectiles, without constructing them.
+		private static bool validMissionSave(BinaryReader r)
+		{
+			float savedVersion = r.ReadSingle();
+			if (!(savedVersion >= 2.4f && savedVersion <= float.Parse(applicationVersion, CultureInfo.InvariantCulture)))
+				return false;
+
+			// Mission.save: stage, three flag/count pairs, Julius state and reinforcement state.
+			if (!Enum.IsDefined(typeof(Mission.Stage), r.ReadInt32()))
+				return false;
+			r.BaseStream.Position += 3 * (1 + sizeof(int));
+			bool julius = r.ReadBoolean();
+			r.BaseStream.Position += 3 + 2 * sizeof(int);
+			int count = r.ReadInt32();
+			var ids = new HashSet<string>();
+			int players = 0;
+			bool refueler = false;
+			for (int i = 0; i < count; i++) {
+				string name = r.ReadString();
+				if (!validSavedObject(r, ids))
+					return false;
+
+				switch (name) {
+					case "ab": case "b": case "gt": case "i": case "lb": case "pp": case "sb": case "tg":
+						break;
+					case "ac": r.BaseStream.Position += 5; break;
+					case "rs": r.ReadBoolean(); break;
+					case "r":
+						refueler = true;
+						r.BaseStream.Position += 2 + sizeof(long) + 2 * sizeof(float);
+						break;
+					case "bs": case "t":
+						int index = r.ReadInt32();
+						int nodes = r.ReadInt32();
+						if (index < 0 || index >= nodes)
+							return false;
+						r.BaseStream.Position += (long)nodes * (3 + 2 * sizeof(short) + 2 * sizeof(float));
+						break;
+					default:
+						if (name == "o")
+							players++;
+						else if (name != "c" && name != "db" && !(name.Length == 2 && name[0] == 'f'))
+							return false;
+						// Aircraft.save, then JuliusAircraft.save for Dark Blaze.
+						r.BaseStream.Position += 17 + 3 * sizeof(float) + 8 * sizeof(int);
+						if (name == "db")
+							r.BaseStream.Position += 3 + 5 * sizeof(int);
+						break;
+				}
+			}
+			return players == 1 && (!julius || refueler) && r.BaseStream.Position == r.BaseStream.Length;
+		}
+
+		private static bool validSavedObject(BinaryReader r, HashSet<string> ids)
+		{
+			// Projector.save after the ID: three flags, XYZ, heading, nose, damage, max damage, distance.
+			const int projectorBytes = 3 + 4 * sizeof(float) + 4 * sizeof(int);
+			if (!ids.Add(r.ReadString()))
+				return false;
+			r.BaseStream.Position += projectorBytes;
+			r.ReadInt32(); // selected weapon
+			r.ReadString(); // lock
+			r.BaseStream.Position += Enum.GetValues(typeof(WeaponTypes)).Length * sizeof(int);
+			int last = r.ReadInt32();
+			if (last < -1)
+				return false;
+			for (int i = 0; i <= last; i++) {
+				string name = r.ReadString();
+				if (name.Length != 2 || name[0] != 'p' || name[1] < '0' || name[1] > '9')
+					return false;
+				WeaponTypes type = (WeaponTypes)(name[1] - '0');
+				if (type == WeaponTypes.landingBeaconLock)
+					return false;
+				r.ReadString(); // target
+				r.BaseStream.Position += 2 * sizeof(float); // reach
+				if (!ids.Add(r.ReadString()))
+					return false;
+				r.BaseStream.Position += projectorBytes + 1; // finished
+				if (type == WeaponTypes.missile)
+					r.ReadSingle();
+				if (type == WeaponTypes.cruiseMissile)
+					r.ReadInt64();
+			}
+			r.ReadInt32(); // next projectile number
+			return true;
+		}
+
 		public static bool loadGame(int slot)
 		{
-			String name = null;
-			String file = Addendums.File.appPath + String.Format("\\mission_save{0}.tdv", slot);
-			if (!File.Exists(file))
+			string file = Path.Combine(Addendums.File.appPath, String.Format("mission_save{0}.tdv", slot));
+			byte[] data;
+			try {
+				data = File.ReadAllBytes(file);
+				using (var check = new BinaryReader(new MemoryStream(data, false)))
+					if (!validMissionSave(check))
+						return false;
+			} catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+				e is FormatException || e is ArgumentException) {
+				System.Diagnostics.Trace.WriteLine(e);
 				return false;
-			Common.mainGUI.startWaitCursor();
-			System.Diagnostics.Trace.WriteLine("Entering load game...");
-			Options.isLoading = true;
-			Options.initializingLoad = true;
-			Holder h = Interaction.holderAt(1);
-			if (h.isRunning()) { //could be loading from main menu
-				System.Diagnostics.Trace.WriteLine("Weapons holder running");
-				while (!h.haulted)
-					Thread.Sleep(100);
-				h.clear(); //clear all the weapons here since options menu does not wait for clear
-				System.Diagnostics.Trace.WriteLine("Weapons cleared.");
 			}
-			Interaction.holderAt(0).clear();
-			//If loading from main menu, following objects will be null
-			//These objects will not be completely unloaded and reloaded, or this will break object references.
-			/*
-			if (Mission.player == null)
-				Mission.player = new Aircraft(0, 1500, "o", false, new Track(Options.currentTrack));
-			Interaction.holderAt(0).add(Mission.player);
-			if (Mission.landingBeacon == null)
-				Mission.landingBeacon = new LandingBeacon();
-				Interaction.holderAt(0).add(Mission.landingBeacon);
-			if (Mission.island == null)
-				Mission.island = new Island();
-				Interaction.holderAt(0).add(Mission.island);
-			 * */
-			if (!Options.loadedFromMainMenu)
-				Mission.player.stopRequestingTerminate();
-			Options.initializingLoad = false;
 
-			inFile = new BinaryReader(new FileStream(file, FileMode.Open));
-			version = inFile.ReadSingle();
-			System.Diagnostics.Trace.WriteLine("Loaded version " + version);
-			if (version < 2.4) // Breaking changes ,don't load.
-				return false;
-			Mission.load();
-			System.Diagnostics.Trace.WriteLine("During load, missionNumber is " + Mission.missionNumber);
+			// Apply exactly the bytes checked above. Never reopen a slot after clearing the world.
+			mainGUI.startWaitCursor();
+			try {
+				using (inFile = new BinaryReader(new MemoryStream(data, false))) {
+					Options.isLoading = true;
+					Options.initializingLoad = true;
+					Holder h = Interaction.holderAt(1);
+					if (h.isRunning()) {
+						while (!h.haulted)
+							Thread.Sleep(100);
+						h.clear();
+					}
+					Interaction.holderAt(0).clear();
+					if (!Options.loadedFromMainMenu)
+						Mission.player.stopRequestingTerminate();
+					Options.initializingLoad = false;
 
-			int numObj = inFile.ReadInt32();
-			System.Diagnostics.Trace.WriteLine("Objects to load is " + numObj);
-			Interaction.resetObjectCount();
-			for (int i = 1; i <= numObj; i++) {
-				name = inFile.ReadString();
-				System.Diagnostics.Trace.WriteLine("Loading " + name);
-				Projector p = null;
-				if (!Options.loadedFromMainMenu) {
-					/*If this is an in-game load, we will not reload the player object,
-					 * otherwise this will break object references since the player calls load. We don't want
-					 * a ghost object.
-					 * */
-					if (name.Equals("o")) {
-						Mission.player.load();
-						p = Mission.player;
-					} else //Not player
-						p = Mission.createNewObject(name);
-				} else //Loading from mainmenu, so we can recreate all objects safely.
-					p = Mission.createNewObject(name);
-				if (p == null)
-					throw new NullReferenceException("Null object during load, name = " + name);
-				if (name.Equals("o") && Options.loadedFromMainMenu || !name.Equals("o"))
-					p.load();
-				Interaction.holderAt(0).add(p);
-			} //for number objects
-			inFile.Close();
-
-			if (Mission.isJuliusFight)
-				Mission.refueler.setJuliusHoverPosition();
-			startMusic();
-			Options.isLoading = false;
-			Common.mainGUI.stopWaitCursor();
-			System.Diagnostics.Trace.WriteLine("Done loading.");
-			return true;
+					version = inFile.ReadSingle();
+					Mission.load();
+					int numObj = inFile.ReadInt32();
+					Interaction.resetObjectCount();
+					for (int i = 0; i < numObj; i++) {
+						string name = inFile.ReadString();
+						// In-game loads must keep the player that called this method.
+						Projector p = name == "o" && !Options.loadedFromMainMenu
+							? Mission.player : Mission.createNewObject(name);
+						p.load();
+						Interaction.holderAt(0).add(p);
+					}
+					if (Mission.isJuliusFight)
+						Mission.refueler.setJuliusHoverPosition();
+					startMusic();
+					return true;
+				}
+			} finally {
+				inFile = null;
+				Options.initializingLoad = false;
+				Options.isLoading = false;
+				mainGUI.stopWaitCursor();
+			}
 		}
 
 		//Returns formatted String representation of String sector.
