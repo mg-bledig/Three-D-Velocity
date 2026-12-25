@@ -659,6 +659,7 @@ namespace TDV
 					Common.fadeMusic();
 			}
 			Mission.reset(Options.Modes.mission);
+			Mission.trainingFinished = false;
 			Common.exitMenus = false;
 			Options.entryMode = 0;
 			currentTrack = null;

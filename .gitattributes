@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# Aircraft.cs is stored with CRLF in Git. Treat the CR as part of the line ending.
+TDV/Aircraft.cs whitespace=cr-at-eol
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

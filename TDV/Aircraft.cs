@@ -270,7 +270,8 @@ namespace TDV
 		private bool readingInput;
 		private List<Action> acHistory;
 		private String[] trainingNames = null;
-		private bool completedTrainingStage, kf, incorrectCommand;
+		private bool completedTrainingStage, incorrectCommand;
+		private volatile Aircraft destroyedTrainer;
 		private bool playAlarms = true;
 		private bool saidInstructions;
 		private bool trainer1, trainer2, trainer3 = false;
@@ -322,7 +323,8 @@ namespace TDV
 		private float origEngineFreq;
 		private Weapons m_weapon;
 		private bool isFalling;
-		private float fallRate = 0.0f; //in meters/s
+		private const float gravityFeetPerSecondSquared = 32.174f;
+		private float fallRate; // Feet per second during a stall, negative down.
 		private bool m_isLeveling;
 		private float ctz;
 		private TargetState targetState;
@@ -666,8 +668,8 @@ namespace TDV
 		//event method for Weapons.destroy event
 		private void destroy(Projector target)
 		{
-			if (Options.mode == Options.Modes.training && (currentStage == TrainingStages.killFighter1 || currentStage == TrainingStages.killFighter2 || currentStage == TrainingStages.killFighter3))
-				kf = true;
+			if (Options.mode == Options.Modes.training && target == Mission.trainer)
+				destroyedTrainer = target as Aircraft;
 			if (Options.mode != Options.Modes.mission || Options.mode == Options.Modes.training)
 				return;
 			if (target is MidAirRefueler || target is AircraftCarrier) {
@@ -786,14 +788,8 @@ namespace TDV
 				else
 					levelOut();
 			}
-			if (isFalling) {
-				if (!isStallCondition()) { //if pulled out of stall
-					isFalling = false;
-					fallAlarm.stop();
-					fallRate = 0.0f;
-				} else //still stalling
-					fall();
-			}
+			if (isFalling)
+				fall();
 			updateOpenPosition();
 			if (!isAI || autoPlayTarget) {
 				updateListener();
@@ -1762,7 +1758,7 @@ namespace TDV
 				stopSAPI();
 			stopMessages();
 			weapon.setStrafe(false);
-			isFalling = false;
+			clearFall();
 			if (!isAI)
 				DXInput.unacquireJoystick(false);
 			muteAlarms();
@@ -2060,7 +2056,7 @@ weapon.firingRange);
 					Common.executeSvOrSr(() => SelfVoice.VoiceNumber(bankAngle, true), () => SapiSpeech.speak(""+bankAngle, flag), Options.statusVoiceMode);
 					return true;
 				case Status.altitudeRate:
-					int tr = (int)((fallRate == 0.0f) ? (getVerticalSpeed() / 60) : (fallRate * 60 / 3));
+					int tr = altitudeRateFeetPerMinute();
 					Common.executeSvOrSr(() => SelfVoice.NLS("#" + tr + "&fpm.wav", true, true), () => SapiSpeech.speak($"{tr} feet per minute", flag), Options.statusVoiceMode);
 					return true;
 				case Status.ammunition:
@@ -2120,7 +2116,7 @@ weapon.firingRange);
 					} else
 						return false;
 				case Status.speedometer:
-					String airspeed = Common.cultureNeutralRound(Common.convertToKNOTS(getHorizontalSpeed()), 1);
+					String airspeed = Common.cultureNeutralRound(Common.convertToKNOTS(speed), 1);
 					Common.executeSvOrSr(() =>
 					{
 						SelfVoice.NLS("as.wav&#" + airspeed
@@ -2233,10 +2229,28 @@ weapon.firingRange);
 			} //if gear retracted and below harddeck
 		}
 
+		private int altitudeRateFeetPerMinute()
+		{
+			// Normal vertical speed is in feet per hour. Stall velocity is in feet per second.
+			return (int)(isFalling ? fallRate * 60f : getVerticalSpeed() / 60f);
+		}
+
+		private void clearFall()
+		{
+			isFalling = false;
+			fallRate = 0f;
+		}
+
 		private void fall()
 		{
-			z += fallRate;
-			fallRate -= (float)(9.8 * Common.intervalMS / 1000);
+			if (!isStallCondition()) {
+				clearFall();
+				fallAlarm.stop();
+				return;
+			}
+
+			fallRate -= gravityFeetPerSecondSquared * Common.interval;
+			z += fallRate * Common.interval;
 			if (!isAI) {
 				muteAlarms(false); //don't stop stall alarm!
 				if (!DSound.isPlaying(fallAlarm)) {
@@ -2329,7 +2343,7 @@ weapon.firingRange);
 
 			if (z <= 0.0 && !isOnRunway) {
 				if (isFalling) {
-					isFalling = false;
+					clearFall();
 					hit(damage, Interaction.Cause.stalled);
 					return;
 				}
@@ -4892,8 +4906,56 @@ weapon.firingRange);
 			inBarrelRoll = true;
 		}
 
+		// A practice fighter can be destroyed before the instruction to shoot it.
+		// Only credit it during its own exercises, since the next fighter spawns after its briefing.
+		private bool checkPracticeJetDown()
+		{
+			Aircraft trainer = Mission.trainer;
+			if (isAI || trainer == null || (trainer != destroyedTrainer && trainer.damage > 0 && !trainer.isRequestedTerminated))
+				return false;
+
+			TrainingStages first, kill;
+			switch (trainer.name) {
+				case "f1":
+					first = TrainingStages.lockOnFighter1;
+					kill = TrainingStages.killFighter1;
+					break;
+				case "f2":
+					first = TrainingStages.lockOnFighter2;
+					kill = TrainingStages.killFighter2;
+					break;
+				case "f3":
+					first = kill = TrainingStages.killFighter3;
+					break;
+				default:
+					return false;
+			}
+			if (currentStage < first || currentStage > kill)
+				return false;
+
+			currentStage = kill;
+			destroyedTrainer = null;
+			incorrectCommand = false;
+			return true;
+		}
+
+		// Touchdown gives Training one final update, even if an approach step was missed.
+		private void checkLandedEarly()
+		{
+			if (isAI || cause != Interaction.Cause.successfulLanding)
+				return;
+			if (currentStage < TrainingStages.descendTo5000 || currentStage >= TrainingStages.land)
+				return;
+			currentStage = TrainingStages.land;
+			saidInstructions = false;
+			completedTrainingStage = false;
+			incorrectCommand = false;
+		}
+
 		private void doTraining()
 		{
+			bool practiceJetDown = checkPracticeJetDown();
+			checkLandedEarly();
 			if (currentStage == TrainingStages.turnedOnAfterburners) {
 				completedTrainingStage = DSound.isPlaying(afFlame);
 			}
@@ -5070,11 +5132,8 @@ weapon.firingRange);
 				//...
 			}
 
-			if (currentStage == TrainingStages.killFighter1) {
-				completedTrainingStage = kf;
-				if (completedTrainingStage)
-					kf = false;
-			}
+			if (currentStage == TrainingStages.killFighter1)
+				completedTrainingStage = practiceJetDown;
 
 			if (currentStage == TrainingStages.lockOnFighter2) {
 				if (saidInstructions) {
@@ -5103,17 +5162,11 @@ weapon.firingRange);
 				}
 			}
 
-			if (currentStage == TrainingStages.killFighter2) {
-				completedTrainingStage = kf;
-				if (completedTrainingStage)
-					kf = false;
-			}
+			if (currentStage == TrainingStages.killFighter2)
+				completedTrainingStage = practiceJetDown;
 
-			if (currentStage == TrainingStages.killFighter3) {
-				completedTrainingStage = kf;
-				if (completedTrainingStage)
-					kf = false;
-			}
+			if (currentStage == TrainingStages.killFighter3)
+				completedTrainingStage = practiceJetDown;
 
 			if (currentStage == TrainingStages.descendTo5000) {
 				if (!saidInstructions) {

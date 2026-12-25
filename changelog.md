@@ -7,6 +7,10 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 - Fixed a crash when remapping keyboard controls with recorded self-voicing.
 - A failed save write leaves the previous save in the slot intact.
 - The game checks mission saves before loading. If it rejects a damaged or incompatible save, the current mission remains playable.
+- Training now continues if you shoot down a practice fighter before the instruction to fire.
+- A successful landing now completes Training even if you missed an approach step.
+- F2 now reports true airspeed in knots during climbs and descents.
+- Fixed excessive altitude loss during stalls and corrected the descent rate announced in feet per minute.
 
 ## 2.44, released on 09/10/2019
 
