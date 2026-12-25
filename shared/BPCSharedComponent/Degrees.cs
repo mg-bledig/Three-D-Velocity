@@ -240,35 +240,18 @@ namespace BPCSharedComponent.VectorCalculation
 		////because going from 50 to 70 is shorter if one turns to the right, rather than left and going all the way around.
 		public static Rotation getShortestRotation(int dir, int destDir)
 		{
-			int counterClockwise = 0;
-			int clockwise = 0;
-			if ((destDir < dir))
-			{
-				counterClockwise = Math.Abs(destDir - dir);
-				clockwise = Math.Abs(359 - dir + destDir);
-			}
-			if ((destDir > dir))
-			{
-				clockwise = Math.Abs(destDir - dir);
-				counterClockwise = Math.Abs(dir + (359 - destDir));
-			}
-			if ((counterClockwise < clockwise))
-			{
-				return (Rotation.counterClockwise);
-			}
-			if ((clockwise < counterClockwise))
-			{
-				return (Rotation.clockwise);
-			}
-			if ((dir == destDir))
-			{
-				return (Rotation.stationary);
-			}
-			if ((counterClockwise == clockwise))
-			{
-				return (Rotation.equal);
-			}
-			return (Rotation.equal);
+			int clockwise = clockwiseDistance(dir, destDir);
+			if (clockwise == 0)
+				return Rotation.stationary;
+			if (clockwise == 180)
+				return Rotation.equal;
+			return clockwise < 180 ? Rotation.clockwise : Rotation.counterClockwise;
+		}
+
+		private static int clockwiseDistance(int dir, int destDir)
+		{
+			// Normalize before subtracting so even extreme signed headings cannot overflow.
+			return getDegreeValue(getDegreeValue(destDir) - getDegreeValue(dir));
 		}
 
 		//Returns a RelativePosition structure that defines the
@@ -348,25 +331,8 @@ namespace BPCSharedComponent.VectorCalculation
 		////For instance, passing 0 and 358 to this function would return 2.
 		public static int getDifference(int dir1, int dir2)
 		{
-			Rotation r = getShortestRotation(dir1, dir2);
-			if (r == Rotation.equal)
-				return 180;
-			if (r == Rotation.counterClockwise)
-			{
-				if (dir2 < dir1)
-					return dir1 - dir2;
-				else
-					return 360 - dir2 + dir1;
-			}
-
-			if (r == Rotation.clockwise)
-			{
-				if (dir1 < dir2)
-					return dir2 - dir1;
-				else
-					return 360 - dir1 + dir2;
-			}
-			return 0;
+			int clockwise = clockwiseDistance(dir1, dir2);
+			return Math.Min(clockwise, 360 - clockwise);
 		}
 
 		public static float getCircumference(float r)

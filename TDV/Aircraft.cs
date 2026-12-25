@@ -993,11 +993,11 @@ namespace TDV
 			if (conditionForAfterburners())
 				actionsArray.Add(Action.activateAfterburners);
 			if (isInTurn && !inSplitS) {
-				if (Degrees.getShortestRotation(direction, currentStraightaway.direction)
-					== Degrees.Rotation.clockwise)
+				Degrees.Rotation rotation = Degrees.getShortestRotation(direction, currentStraightaway.direction);
+				// Either turn is shortest at 180 degrees. Give computer pilots a consistent choice.
+				if (rotation == Degrees.Rotation.clockwise || rotation == Degrees.Rotation.equal)
 					actionsArray.Add(Action.turnRight);
-				else if (Degrees.getShortestRotation(direction, currentStraightaway.direction)
-== Degrees.Rotation.counterClockwise)
+				else if (rotation == Degrees.Rotation.counterClockwise)
 					actionsArray.Add(Action.turnLeft);
 			} //if in turn
 
@@ -2553,8 +2553,11 @@ weapon.firingRange);
 				if (pDir != direction)
 					speakCourseChange();
 			}
-			if (isInTurn && Degrees.getShortestRotation(this.direction, currentStraightaway.direction) != Degrees.Rotation.counterClockwise)
-				brake();
+			if (isInTurn) {
+				Degrees.Rotation rotation = Degrees.getShortestRotation(direction, currentStraightaway.direction);
+				if (rotation != Degrees.Rotation.counterClockwise && rotation != Degrees.Rotation.equal)
+					brake();
+			}
 		}
 		private void turnRight(bool transfer)
 		{
@@ -2575,8 +2578,11 @@ weapon.firingRange);
 				if (pDir != direction)
 					speakCourseChange();
 			}
-			if (isInTurn && Degrees.getShortestRotation(this.direction, currentStraightaway.direction) != Degrees.Rotation.clockwise)
-				brake();
+			if (isInTurn) {
+				Degrees.Rotation rotation = Degrees.getShortestRotation(direction, currentStraightaway.direction);
+				if (rotation != Degrees.Rotation.clockwise && rotation != Degrees.Rotation.equal)
+					brake();
+			}
 		}
 
 		public override void bankLeft()
