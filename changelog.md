@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Fixed invalid turn rates and heading changes when the aircraft has little or no horizontal speed.
 - Fixed a problem that could leave keyboard and joystick mapping files locked after loading or saving controls.
 - Fixed a timing issue that could discard a control input just as the game finished processing the previous commands.
 - Fixed heading comparisons across full turns. In Racing, either turn now counts as correct when the next heading is exactly opposite.

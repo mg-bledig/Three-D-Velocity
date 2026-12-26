@@ -3196,7 +3196,7 @@ weapon.firingRange);
 		}
 		private bool isBankStallConditions()
 		{
-			return ((Math.Abs(bankAngle) > 80 && speed < 400.0) || getHorizontalSpeed() <= 50.0);
+			return ((Math.Abs(bankAngle) > 80 && speed < 400.0) || getHorizontalSpeed() <= minimumBankSpeedMph);
 		}
 
 		private bool isPartialStallCondition()
@@ -4749,7 +4749,9 @@ weapon.firingRange);
 				} //90 completely vertical
 				int pDir = direction;
 				float turnRate = getRateOfTurn();
-				if (turnRate >= 0.0f && turnRate <= 1.0f)
+				if (turnRate == 0f)
+					return;
+				if (turnRate > 0.0f && turnRate <= 1.0f)
 					turnRate = 1.0f;
 				turn(turnRate);
 				if (!isAI && pDir != direction)
@@ -4826,7 +4828,9 @@ weapon.firingRange);
 			rollState = RollState.barrelRoll;
 			int pDir = direction;
 			try {
-				turn(getRateOfTurn());
+				float turnRate = getRateOfTurn();
+				if (turnRate != 0f)
+					turn(turnRate);
 			}
 			catch (OverflowException e) {
 				throw new OverflowException(e.Message + " Bank angle: " + bankAngle + " AOA: " + virtualNoseAngle + " rate of turn: " + getRateOfTurn());
@@ -4839,6 +4843,8 @@ weapon.firingRange);
 		protected override float getRateOfTurn()
 		{
 			float turnRate = base.getRateOfTurn();
+			if (turnRate == 0f)
+				return 0f;
 			if (turnRate < 0.0f)
 				return turnRate + (conditionForBarrelRoll() && facingState != FacingState.inverted ? -barrelRate : 0.0f);
 			else

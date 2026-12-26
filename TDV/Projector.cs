@@ -953,13 +953,19 @@ namespace TDV
 			return 0f;
 		}
 
+		protected const float minimumBankSpeedMph = 50f;
+
 		/// <summary>
-		/// Gest the rate of turn for an object, using the bank angle and horizontal velocity.
+		/// Gets the rate of turn for an object, using the bank angle and horizontal velocity.
 		/// </summary>
 		/// <returns>The rate of turn in degrees per second.</returns>
 		protected virtual float getRateOfTurn()
 		{
-			return (float)(Math.Tan(Degrees.toRadians(bankAngle)) * 1091 / Common.convertToKNOTS(getHorizontalSpeed()));
+			float horizontalSpeed = getHorizontalSpeed();
+			// The HUD and barrel rolls can request a rate even when normal banking is disabled.
+			if (horizontalSpeed <= minimumBankSpeedMph)
+				return 0f;
+			return (float)(Math.Tan(Degrees.toRadians(bankAngle)) * 1091 / Common.convertToKNOTS(horizontalSpeed));
 		}
 
 		/// <summary>
