@@ -265,23 +265,21 @@ namespace TDV
 
 		public static void saveToFile()
 		{
-			BinaryWriter s = new BinaryWriter(new FileStream(keyMapFile, FileMode.Create));
-			int i = 0;
-			for (i = 0; i <= keysData.Length - 1; i++)
-			{
-				s.Write(i);
-				s.Write(keysData[i].modifier);
-				s.Write(keysData[i].real);
-			}
-			s.Close();
-			s = null;
+			writeKeyMap(keyMapFile, keysData);
+			writeKeyMap(joystickKeymapFile, joystickData);
+		}
 
-			s = new BinaryWriter(new FileStream(joystickKeymapFile, FileMode.Create));
-			for (i = 0; i <= joystickData.Length - 1; i++)
+		private static void writeKeyMap(string path, KeyData[] bindings)
+		{
+			using (FileStream stream = new FileStream(path, FileMode.Create))
+			using (BinaryWriter writer = new BinaryWriter(stream))
 			{
-				s.Write(i);
-				s.Write(joystickData[i].modifier);
-				s.Write(joystickData[i].real);
+				for (int i = 0; i < bindings.Length; i++)
+				{
+					writer.Write(i);
+					writer.Write(bindings[i].modifier);
+					writer.Write(bindings[i].real);
+				}
 			}
 		}
 
@@ -294,23 +292,25 @@ namespace TDV
 					initialize();
 					return true;
 				}
-				BinaryReader s = new BinaryReader(new FileStream(keyMapFile, FileMode.Open));
-				int i = 0;
-				for (i = 0; i <= keysData.Length - 1; i++)
-					addKey((Aircraft.Action)s.ReadInt32() + 1,
-										  (Key)s.ReadInt64(), (Key)s.ReadInt64());
-				s.Close();
-				s = null;
+				using (FileStream stream = new FileStream(keyMapFile, FileMode.Open, FileAccess.Read))
+				using (BinaryReader reader = new BinaryReader(stream))
+				{
+					for (int i = 0; i < keysData.Length; i++)
+						addKey((Aircraft.Action)reader.ReadInt32() + 1,
+							(Key)reader.ReadInt64(), (Key)reader.ReadInt64());
+				}
 
 				if (!File.Exists(joystickKeymapFile))
 					return true; //loaded keyboard, but js doesn't exist
-				s = new BinaryReader(new FileStream(joystickKeymapFile, FileMode.Open));
-				for (i = 0; i <= joystickData.Length - 1; i++)
+				using (FileStream stream = new FileStream(joystickKeymapFile, FileMode.Open, FileAccess.Read))
+				using (BinaryReader reader = new BinaryReader(stream))
 				{
-					Aircraft.Action a = (Aircraft.Action)s.ReadInt32() + 1;
-					s.ReadInt64();
-					int k = (int)s.ReadInt64();
-					addKey(a, k);
+					for (int i = 0; i < joystickData.Length; i++)
+					{
+						Aircraft.Action a = (Aircraft.Action)reader.ReadInt32() + 1;
+						reader.ReadInt64(); // Joystick bindings have no modifier.
+						addKey(a, (int)reader.ReadInt64());
+					}
 				}
 				return true;
 			}
