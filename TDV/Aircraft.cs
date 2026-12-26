@@ -267,7 +267,6 @@ namespace TDV
 		private int m_minThrottlePosition;
 		private const int throttleSpan = 200;
 		private List<Action> actionsArray;
-		private bool readingInput;
 		private List<Action> acHistory;
 		private String[] trainingNames = null;
 		private bool completedTrainingStage, incorrectCommand;
@@ -292,9 +291,9 @@ namespace TDV
 		//two vars below used to stop messages from replaying
 		//once aircraft unmutes and alarms start playing
 		private bool loopedThrough;
-		private bool actionsThreadRunning;
-		private bool stopInput;
-		private bool inputPause;
+		private volatile bool actionsThreadRunning;
+		private volatile bool stopInput;
+		private volatile bool inputPause;
 		private Thread inputThread;
 		private bool playedSonicBoom;
 		private bool enginesOff;
@@ -307,7 +306,6 @@ namespace TDV
 		private bool played3;
 		private bool played6;
 		private bool firstLaunch;
-		private bool iteratingActions;
 		protected bool firstMove;
 		private bool afterburnersActive;
 		//Time for which this craft has been racing. At the beginning of the race, it holds the tickCount
@@ -971,11 +969,8 @@ namespace TDV
 					} //if fireTag != NULL
 				} else //if not playing online, or is bot
 					getActions();
-				iterateActions();
-			} else { //if not AI
-				iterateActions();
-				resetActions(); //Previous implementation locked the actions array. However, this would create race condition. Since boolean  flags already denote if actions are being read or processed.
-			} //if !AI
+			}
+			iterateActions();
 		}
 
 		private void getActions()
@@ -3640,32 +3635,37 @@ weapon.firingRange);
 
 		private void processInput()
 		{
-			actionsThreadRunning = true;
-			while (!stopInput) {
-				//Can't use isTerminate dhere since this projector will only terminate
-				//after this thread stops receiving input.
-				while (inputPause || Interaction.holderAt(0).haulted) {
-					//System.Diagnostics.Trace.WriteLine("Requested pause");
-					resetActions(); //clear what actions were already registered
-					//System.Diagnostics.Trace.WriteLine("Reset actions for " + name);
-					weapon.setStrafe(false); //stop strafe sound so it doesn't play over lock menus, etc.
-					//System.Diagnostics.Trace.WriteLine("Strafe now false");
-					//in case we have a split second case of the player pressing a key
-					//but we're supposed to stop receiving input.
-					actionsThreadRunning = false;
-					Thread.Sleep(10);
-					if (stopInput)
-						break;
-				} //if want to pause input
-				actionsThreadRunning = true;
-				while (iteratingActions) {
-					System.Diagnostics.Trace.WriteLine("Insite iterating actions condition");
-					if (stopInput || inputPause)
-						break; //prevent deadlock here.
-							   //since pauseInput() will wait for this thread to hault, but if it gets stuck here because iteratingActions is true, there will be a deadlock.
-					Thread.Sleep(0);
+			try {
+				while (!stopInput) {
+					actionsThreadRunning = true;
+					if (inputPause || Interaction.holderAt(0).haulted) {
+						// An action opening a menu may own the list while waiting for this pause.
+						if (Monitor.TryEnter(actionsArray)) {
+							try {
+								resetActions();
+							} finally {
+								Monitor.Exit(actionsArray);
+							}
+						}
+						weapon.setStrafe(false);
+						actionsThreadRunning = false;
+						Thread.Sleep(10);
+						continue;
+					}
+					if (tryReadActions())
+						Thread.Sleep(50);
 				}
-				readingInput = true;
+			} finally {
+				actionsThreadRunning = false;
+			}
+		}
+
+		private bool tryReadActions()
+		{
+			// Retry from the input loop so a pause or stop can interrupt the wait.
+			if (!Monitor.TryEnter(actionsArray, 1))
+				return false;
+			try {
 				DXInput.updateKeyboardState();
 				if (!Options.isPaused) {
 					check(Action.exitGame, true);
@@ -3726,18 +3726,27 @@ weapon.firingRange);
 				} //if !paused
 				check(Action.pauseGame, true);
 				check(Action.stopSAPI, true);
-				readingInput = false;
-				Thread.Sleep(50);
-			} //while
-			readingInput = false;
-			actionsThreadRunning = false;
+				return true;
+			} finally {
+				Monitor.Exit(actionsArray);
+			}
 		}
 
 		private void iterateActions()
 		{
-			while (readingInput)
-				Thread.Sleep(0);
-			iteratingActions = true;
+			lock (actionsArray) {
+				try {
+					processActions();
+				} finally {
+					// Discard the consumed batch before the input thread can append the next one.
+					if (!isAI)
+						resetActions();
+				}
+			}
+		}
+
+		private void processActions()
+		{
 			bool continueStrafe = false;
 			if (isSender() && !weapon.stoppedStrafe) {
 				weapon.stoppedStrafe = true;
@@ -3954,7 +3963,6 @@ weapon.firingRange);
 			if (!continueStrafe && ((!Options.isPlayingOnline && isAI) || isBot()))
 				weapon.setStrafe(false);
 			sendObjectUpdate();
-			iteratingActions = false;
 		}
 
 		private void soundLowFuelAlarm()
@@ -3999,6 +4007,9 @@ weapon.firingRange);
 		private void pauseInput()
 		{
 			inputPause = true;
+			// Cancel the remaining actions here if the input thread cannot take the lock.
+			if (Monitor.IsEntered(actionsArray))
+				resetActions();
 			while (actionsThreadRunning)
 				Thread.Sleep(0);
 		}

@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Fixed a timing issue that could discard a control input just as the game finished processing the previous commands.
 - Fixed heading comparisons across full turns. In Racing, either turn now counts as correct when the next heading is exactly opposite.
 - Builds now go to configuration-specific folders under `artifacts`, keeping the original binaries and game data intact.
 - Fixed a crash when remapping keyboard controls with recorded self-voicing.
