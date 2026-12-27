@@ -33,7 +33,8 @@ namespace TDV
 		#endregion
 		protected Vector3 velocity;
 		private OnlineRole m_role;
-		protected bool requestingSpectator, requestingCancelSpectator;
+		// The spectator thread may change its selection several times between moves.
+		private int spectatorRequest;
 		protected bool autoPlayTarget;
 
 		protected float curDir;
@@ -874,12 +875,18 @@ namespace TDV
 
 		public void setSpectator()
 		{
-			requestingSpectator = true;
+			Interlocked.Exchange(ref spectatorRequest, 1);
 		}
+
 		public void removeSpectator()
 		{
-			requestingSpectator = false;
-			requestingCancelSpectator = true;
+			Interlocked.Exchange(ref spectatorRequest, -1);
+		}
+
+		protected bool? takeSpectatorRequest()
+		{
+			int request = Interlocked.Exchange(ref spectatorRequest, 0);
+			return request == 0 ? (bool?)null : request > 0;
 		}
 
 		protected float getTotalWeight()

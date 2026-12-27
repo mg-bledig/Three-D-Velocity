@@ -545,7 +545,7 @@ namespace TDV
 		{
 			if (Options.mode != Options.Modes.deathMatch && Options.mode != Options.Modes.oneOnOne)
 				return false;
-			if (Mission.player.requestedLand)
+			if (Mission.player == null || Mission.player.requestedLand) // Spectators have no aircraft.
 				return false;
 			List<Projector> obj = getDeadObjects();
 			if (obj == null)

@@ -710,11 +710,13 @@ namespace TDV
 					firstMove = false;
 				}
 			} //if firstmove
-			System.Diagnostics.Trace.WriteLine("Passed first move check, now checking spectator, with requestingSpectator set to " + requestingSpectator + " for " + name);
-			if (requestingSpectator)
-				enterSpectatorMode();
-			else if (requestingCancelSpectator)
-				exitSpectatorMode();
+			bool? focus = takeSpectatorRequest();
+			if (focus.HasValue && focus.Value != autoPlayTarget) {
+				// Swap the positional and cockpit sounds without retiring the aircraft or its weapons.
+				unloadSounds();
+				autoPlayTarget = focus.Value;
+				loadSounds();
+			}
 
 			System.Diagnostics.Trace.WriteLine("Before interact in " + name);
 			interact();
@@ -1797,9 +1799,12 @@ namespace TDV
 				} else { //If not above ocean
 					destroyed = loadSound(soundPath + "d2.wav");
 					playSound(destroyed, true, false);
-					while (DSound.isPlaying(destroyed))
-						Thread.Sleep(10);
-					playDeathMessage();
+					// AI crashes finish on subsequent moves via readyToTerminate().
+					if (!isAI) {
+						while (DSound.isPlaying(destroyed))
+							Thread.Sleep(10);
+						playDeathMessage();
+					}
 				}
 
 				//Water crash has own scene.
@@ -2227,7 +2232,7 @@ weapon.firingRange);
 		{
 			if (!isStallCondition()) {
 				clearFall();
-				fallAlarm.stop();
+				fallAlarm?.stop();
 				return;
 			}
 
@@ -2883,9 +2888,9 @@ weapon.firingRange);
 
 		public override void freeResources()
 		{
-			//If requestingSpectator is true, this means that this craft is requested by someone else to be watched,
-			// so in this case we shouldn't wait for termination.
-			if (!requestingSpectator) {
+			// Normal retirement already waited for the crash to finish. A forced
+			// removal during AI playback must release the buffer without blocking shutdown.
+			if (!isAI || destroyed == null) {
 				while (!readyToTerminate())
 					Thread.Sleep(10);
 			}
@@ -2893,8 +2898,7 @@ weapon.firingRange);
 			releaseFlightResources();
 			if (!isAI && !Options.initializingLoad)
 				terminateInput();
-			if (!requestingSpectator)
-				isProjectorStopped = true;
+			isProjectorStopped = true;
 		}
 
 		//if force is false, the course will only be spoken
@@ -4658,26 +4662,6 @@ weapon.firingRange);
 				(Options.mode == Options.Modes.freeForAll && !Interaction.areAtMost(1));
 			System.Diagnostics.Trace.WriteLine(Options.mode == Options.Modes.freeForAll && !Interaction.areAtMost(0));
 			System.Diagnostics.Trace.WriteLine(Options.mode != Options.Modes.freeForAll && !Interaction.areAtMost(1));
-		}
-
-		private void enterSpectatorMode()
-		{
-			System.Diagnostics.Trace.WriteLine("In enterSpectator, freeing resources for " + name);
-			freeResources();
-			isAI = true;
-			autoPlayTarget = true;
-			System.Diagnostics.Trace.WriteLine("In enterSpectator, Now loading sounds for " + name);
-			loadSounds();
-			requestingSpectator = false;
-			System.Diagnostics.Trace.WriteLine("Initialized for spectator");
-		}
-
-		private void exitSpectatorMode()
-		{
-			requestingCancelSpectator = false;
-			freeResources();
-			autoPlayTarget = false;
-			loadSounds();
 		}
 
 		/// <summary>
