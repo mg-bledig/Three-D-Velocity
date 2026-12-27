@@ -165,7 +165,7 @@ namespace BPCSharedComponent.Input
 				CooperativeLevel.Background | CooperativeLevel.Exclusive);
 			JSDevice.Acquire();
 			updateJSState();
-			TheJSButtons = JSState.Buttons;
+			TheJSButtons = getJSButtons() ?? new JoystickState().Buttons;
 			if (nextOffset > 0) {
 				if (!dInputInitFD(JSDevice, xAxisOffset, yAxisOffset, nextOffset)) {
 					forceFeedbackEnabled = false;
@@ -527,13 +527,13 @@ namespace BPCSharedComponent.Input
 		/// <returns>An array containing all the buttons that are held down, or null if no buttons are held down.</returns>
 		public static int[] getJSKeys()
 		{
-			if (JSDevice == null)
-				return (null);
+			bool[] pKeys = getJSButtons();
+			if (pKeys == null)
+				return null;
 			ArrayList theKeys = new ArrayList();
 			int i = 0;
-			bool[] pKeys = JSState.Buttons;
 			for (i = 0; i < pKeys.Length; i++) {
-				if (isJSButtonHeldDown(i))
+				if (pKeys[i])
 					theKeys.Add(i);
 			}
 			if (theKeys.Count > 0) {
@@ -560,10 +560,10 @@ namespace BPCSharedComponent.Input
 		/// <returns>True if a button is held; otherwise, false.</returns>
 		public static bool isJSButtonHeldDown()
 		{
-			if (JSDevice == null) {
+			bool[] buttons = getJSButtons();
+			if (buttons == null)
 				return false;
-			}
-			foreach (bool b in JSState.Buttons) {
+			foreach (bool b in buttons) {
 				if (b)
 					return true;
 			}
@@ -577,10 +577,29 @@ namespace BPCSharedComponent.Input
 		/// <returns>True if the button is held down; otherwise, false.</returns>
 		public static bool isJSButtonHeldDown(int b)
 		{
-			if (JSDevice == null) {
-				return false;
+			return b >= 0 && buttonHeld(getJSButtons(), b);
+		}
+
+		private static bool[] getJSButtons()
+		{
+			Joystick device = JSDevice;
+			if (device == null || device.IsDisposed)
+				return null;
+			try {
+				return device.GetCurrentState()?.Buttons;
 			}
-			return JSState.Buttons[b];
+			catch (SharpDXException) {
+				// A disconnected or unacquired device has no usable button state.
+				return null;
+			}
+			catch (ObjectDisposedException) {
+				return null;
+			}
+		}
+
+		private static bool buttonHeld(bool[] buttons, int index)
+		{
+			return buttons != null && index >= 0 && index < buttons.Length && buttons[index];
 		}
 
 		public static int JSXAxis()
@@ -712,17 +731,17 @@ namespace BPCSharedComponent.Input
 		/// <returns>True if this is the first press, false otherwise.</returns>
 		public static bool isFirstPressJSB(int k)
 		{
-			if (JSDevice == null)
+			return k >= 0 && firstButtonPress(getJSButtons(), TheJSButtons, k);
+		}
+
+		private static bool firstButtonPress(bool[] buttons, bool[] previous, int index)
+		{
+			if (buttons == null || previous == null || index < 0
+				|| index >= buttons.Length || index >= previous.Length)
 				return false;
-			if (TheJSButtons[k] && JSState.Buttons[k])
-				return false;
-			else if (!JSState.Buttons[k]) {
-				TheJSButtons[k] = false;
-				return false; //if the key is not held down, treat it as it is so the program doesn't intercept it.
-			} else { //assume that theKeys(k) is false, so allow the key press
-				TheJSButtons[k] = true;
-				return true;
-			}
+			bool pressed = buttons[index] && !previous[index];
+			previous[index] = buttons[index];
+			return pressed;
 		}
 
 		private static bool isKeyboardAcquired()
@@ -770,11 +789,9 @@ namespace BPCSharedComponent.Input
 		/// </summary>
 		public static void resetJSB()
 		{
-			if (JSDevice == null) {
-				return;
-			}
-			for (int i = 0; i < TheJSButtons.Length; i++)
-				TheJSButtons[i] = false;
+			bool[] previous = TheJSButtons;
+			if (JSDevice != null && previous != null)
+				Array.Clear(previous, 0, previous.Length);
 		}
 
 		public static bool isMenuKeyPressed()

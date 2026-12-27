@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Fixed crashes when a joystick button binding is unassigned or outside the available button range.
 - Fixed invalid turn rates and heading changes when the aircraft has little or no horizontal speed.
 - Fixed a problem that could leave keyboard and joystick mapping files locked after loading or saving controls.
 - Fixed a timing issue that could discard a control input just as the game finished processing the previous commands.

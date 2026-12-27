@@ -2492,10 +2492,13 @@ weapon.firingRange);
 					return;
 				//AI will deactivate afterburners through the
 				//deactivateAfterburners method.
-				if ((throttlePosition == maxThrottlePosition)
-					|| (DXInput.isJSButtonHeldDown((int)KeyMap.getKey(Action.activateAfterburners, true)[1])
-					|| (DXInput.isKeyHeldDown((Key)KeyMap.getKey(Action.activateAfterburners)[1]))
-					))
+				if (throttlePosition == maxThrottlePosition)
+					return;
+				long[] joystick = KeyMap.getKey(Action.activateAfterburners, true);
+				if (joystick != null && DXInput.isJSButtonHeldDown((int)joystick[1]))
+					return;
+				long[] keyboard = KeyMap.getKey(Action.activateAfterburners);
+				if (keyboard != null && DXInput.isKeyHeldDown((Key)keyboard[1]))
 					return; //keep the afterburners going.
 			} //if !enginesOff
 
