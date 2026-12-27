@@ -736,9 +736,10 @@ namespace TDV
 			//all holders after it is done.
 			//To prevent that event from resuming holders while the game does not have focus,
 			//we will block below until we are sure the game has focus.
-			while (!Common.gameHasFocus)
-				Thread.Sleep(1000);
-			holderAt(1).changeHaultStatus(false);
+			while (!Common.gameHasFocus && !Options.requestedShutdown)
+				Thread.Sleep(50);
+			if (!Options.requestedShutdown)
+				holderAt(1).changeHaultStatus(false);
 		}
 
 		private static void playNextMissionObjective()
@@ -1710,6 +1711,8 @@ namespace TDV
 
 		public static void resumeAndUnmute()
 		{
+			if (Options.requestedShutdown)
+				return;
 			unmuteAllObjects();
 			resumeWeapons();
 		}

@@ -131,9 +131,9 @@ namespace TDV
 			get { return Common.m_version; }
 			set { Common.m_version = value; }
 		}
-		private static bool m_gameHasFocus;
+		private static volatile bool m_gameHasFocus;
 		public static BinaryReader inFile; //used for loading
-		private static Thread sThread;
+		private static int shutdownStarted;
 		public static OggBuffer music;
 		public static AutoResetEvent musicNotifier, menuNotifier, onlineMenuNotifier;
 		public static bool firstTimeLoad = true;
@@ -323,6 +323,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		/// <returns>The menu index on which ENTER was pressed.</returns>
 		public static int sVGenerateMenu(string intro, string[] menu, int menuPos, String nPath, ExtraItem[] keys, bool sapi)
 		{
+			if (Options.requestedShutdown)
+				return -1;
 			bool justEntered = true; // Used for screen reader menus so the prompt isn't cut off
 			if (menuWrapSound == null) {
 				menuWrapSound = DSound.LoadSoundAlwaysLoud(DSound.SoundPath + "\\menumove.wav");
@@ -330,9 +332,10 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				menuSelectSound = DSound.LoadSoundAlwaysLoud(DSound.SoundPath + "\\mc3.wav");
 			}
 			bool wrap = false;
-			while (DXInput.isKeyHeldDown(Key.Return) || DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown(0) || DXInput.isJSButtonHeldDown(1))
+			while (!Options.requestedShutdown && (DXInput.isKeyHeldDown(Key.Return) || DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown(0) || DXInput.isJSButtonHeldDown(1)))
 				Thread.Sleep(5);
-
+			if (Options.requestedShutdown)
+				return -1;
 			ExtendedAudioBuffer ISound = null;
 			bool HasSaid = false;
 			SapiSpeech.purge();
@@ -347,7 +350,7 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 					else
 						ISound = DSound.LoadSoundAlwaysLoud(DSound.NSoundPath + "\\" + intro);
 					DSound.PlaySound(ISound, true, false);
-					while (DSound.isPlaying(ISound)) {
+					while (!Options.requestedShutdown && DSound.isPlaying(ISound)) {
 						if (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown() || !DXInput.JSDirectionalPadIsCenter())
 							break;
 						Thread.Sleep(5);
@@ -358,6 +361,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 					return -1;
 			} //if intro not null
 
+			if (Options.requestedShutdown)
+				return -1;
 			DXInput.resetJSDP();
 			DXInput.resetKeys();
 			DXInput.resetJSB();
@@ -366,7 +371,7 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				menuPos++;
 			}
 
-			while (!DXInput.isFirstPress(Key.Return) && !DXInput.isFirstPressJSB(0)) {
+			while (!Options.requestedShutdown && !DXInput.isFirstPress(Key.Return) && !DXInput.isFirstPressJSB(0)) {
 				DXInput.updateJSState();
 				if (exitMenus || DXInput.isFirstPress(Key.Escape, false) || DXInput.isFirstPressJSB(1)) {
 					SapiSpeech.purge();
@@ -451,6 +456,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				Thread.Sleep(30);
 			}
 
+			if (Options.requestedShutdown)
+				return -1;
 			if (sapi)
 				SapiSpeech.purge();
 			SelfVoice.purge(true);
@@ -593,11 +600,10 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		}
 		public static void shutdown()
 		{
-			if (!Options.requestedShutdown) {
-				Options.requestedShutdown = true;
-				sThread = new Thread(shutdownThread);
-				sThread.Start();
-			}
+			// The menu thread and FormClosing may request shutdown together.
+			Options.requestedShutdown = true;
+			if (Interlocked.Exchange(ref shutdownStarted, 1) == 0)
+				new Thread(shutdownThread).Start();
 		}
 
 		private static void shutdownThread()
@@ -1452,7 +1458,7 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			bool cameInPressed = DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown();
 			OggBuffer buffer = DSound.loadOgg(file);
 			buffer.play();
-			while (buffer.isPlaying()) {
+			while (!Options.requestedShutdown && buffer.isPlaying()) {
 				if (block) {
 					if ((elapsed += 10) > wait && (DXInput.isKeyHeldDown(Key.Return)))
 						break;

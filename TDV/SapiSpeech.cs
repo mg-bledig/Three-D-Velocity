@@ -202,12 +202,12 @@ namespace TDV
 				return true;
 			if (flag == SpeakFlag.interruptable || flag == SpeakFlag.interruptableButStop) {
 				while (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()) { // So the loop doesn't break if we hold ENTER for too long.
-					if (!isSpeaking())
+					if (Options.requestedShutdown || !isSpeaking())
 						break;
 					Thread.Sleep(0);
 				}
 			}
-			while (isSpeaking()) {
+			while (!Options.requestedShutdown && isSpeaking()) {
 				if (flag == SpeakFlag.interruptable || flag == SpeakFlag.interruptableButStop) {
 					if (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown())
 						break;

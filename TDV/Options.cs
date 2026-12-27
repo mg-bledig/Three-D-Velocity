@@ -133,14 +133,14 @@ namespace TDV
 		private static bool m_announceVerticalRange = true;
 		private static bool m_announceCourseChange = true;
 		private static bool m_RPAutoTrigger = false;
-		private static bool m_requestedShutdown;
+		private static volatile bool m_requestedShutdown;
 		private static bool m_abortGame;
 		private static bool m_serverEndedGame;
 		private static byte m_laps = 3;
 		private static Modes m_mode = Modes.none;
 		////current track to be racing
 		private static string m_track;
-		private static bool m_isPaused;
+		private static volatile bool m_isPaused;
 		private static difficulties m_d;
 		private static bool m_isMM1 = true;
 		private static bool m_isMM2 = true;

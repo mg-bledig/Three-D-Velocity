@@ -44,7 +44,7 @@ namespace TDV
 		private bool completedDownload;
 		private bool error = false;
 		private bool shutDownAndInstall = false;
-		private bool pressedEnter;
+		private volatile bool pressedEnter;
 		private bool pwd = false;
 		private TableLayoutPanel tableLayoutPanel1;
 		private Button BtnLeave;
@@ -280,7 +280,8 @@ namespace TDV
 				// If they haven't selected self-voicing options yet or are using an older version with no speech delay, we need to reconfigure them.
 				if (Options.menuVoiceMode == Options.VoiceModes.none || ((Options.menuVoiceMode == Options.VoiceModes.screenReader || Options.statusVoiceMode == Options.VoiceModes.screenReader) && SapiSpeech.screenReaderRate == 0f))
 					setSVMode();
-
+			if (Options.requestedShutdown)
+				return;
 				if (SapiSpeech.source == SapiSpeech.SpeechSource.notSet)
 					SapiSpeech.setSource(SapiSpeech.SpeechSource.auto);
 				// This might throw MissingMethodException. It won't harm anything, so ignore it.
@@ -296,9 +297,11 @@ namespace TDV
 
 				introSound = DSound.loadOgg(DSound.SoundPath + "\\tdvl.ogg");
 				introSound.play();
-				while (introSound.isPlaying() && !DXInput.isKeyHeldDown() && !DXInput.isJSButtonHeldDown() && DXInput.JSDirectionalPadIsCenter())
+				while (!Options.requestedShutdown && introSound.isPlaying() && !DXInput.isKeyHeldDown() && !DXInput.isJSButtonHeldDown() && DXInput.JSDirectionalPadIsCenter())
 					Thread.Sleep(100);
 				introSound.stopOgg();
+				if (Options.requestedShutdown)
+					return;
 				DateTime now = DateTime.Now;
 				Options.hour = now.Hour;
 				Options.day = now.Day;
@@ -323,15 +326,15 @@ namespace TDV
 		{
 			if (Common.firstTimeLoad)
 				startGame(true);
-			while (true) {
+			while (!Options.requestedShutdown) {
 				try {
 					Interaction.unmuteAllObjects();
 					if (!KeyMap.readFromFile() && Common.firstTimeLoad) {
 						OggBuffer kError = DSound.loadOgg(DSound.NSoundPath + "\\kme.ogg");
 						kError.play();
-						while (DXInput.isKeyHeldDown())
+						while (!Options.requestedShutdown && DXInput.isKeyHeldDown())
 							Thread.Sleep(10);
-						while (kError.isPlaying()) {
+						while (!Options.requestedShutdown && kError.isPlaying()) {
 							if (DXInput.isKeyHeldDown())
 								break;
 							Thread.Sleep(10);
@@ -340,12 +343,14 @@ namespace TDV
 						kError = null;
 					}
 
+					if (Options.requestedShutdown)
+						return;
 					Options.setDifficulty(Options.difficulties.easy);
 					Interaction.clearData();
 					if (Common.ACBMode) {
 						OggBuffer introSound = DSound.loadOgg(DSound.SoundPath + "\\tdvl.ogg");
 						introSound.play();
-						while (introSound.isPlaying()) {
+						while (!Options.requestedShutdown && introSound.isPlaying()) {
 							if (DXInput.isKeyHeldDown())
 								break;
 							Thread.Sleep(100);
@@ -363,7 +368,6 @@ namespace TDV
 							return;
 					} //if not requested shutdown eg. player did not choose exit from main menu
 					else { //if requested shutdown
-						Options.requestedShutdown = false;
 						Common.shutdown();
 						return; //don't loop over
 					} //if shutdown
@@ -393,6 +397,7 @@ namespace TDV
 
 		public void mainMenu()
 		{
+			bool exitRequested = false;
 			//writeTrack();
 			//If we tried to connect and the connection failed, then the main menu music will still be playing
 			if (!Common.failedConnect) {
@@ -407,9 +412,9 @@ namespace TDV
 					showDevices();
 				long time = Environment.TickCount;
 				bool a = false;
-				while ((Environment.TickCount - time) / 1000 < 60) {
+				while (!Options.requestedShutdown && (Environment.TickCount - time) / 1000 < 60) {
 					if (DXInput.isKeyHeldDown(Key.Escape)) {
-						Options.requestedShutdown = true;
+						exitRequested = true;
 						a = true;
 						break;
 					}
@@ -436,7 +441,7 @@ namespace TDV
 			} else { //if not ACB
 				bool exitMenu = false;
 				int index = 0;
-				while (!exitMenu) {
+				while (!Options.requestedShutdown && !exitMenu) {
 					Options.VoiceModes menuMode = Options.menuVoiceMode;
 					string[] m1 = Common.returnSvOrSr(() => new string[] { "mainmenu_1.wav", "mainmenu_7.wav", "mainmenu_2.wav", "mainmenu_3.wav", "mainmenu_5.wav", "mainmenu_6.wav", "mainmenu_4.wav" },
 					() => new string[] { "Start a new game", "Load a saved game", "Mode selection", "Test speakers", "Settings", "Sound description", "Exit" }, menuMode);
@@ -505,14 +510,16 @@ namespace TDV
 							break;
 						case -1: //Exit
 						default: //exit
-							Options.requestedShutdown = true;
+							exitRequested = true;
 							exitMenu = true;
 							break;
 					}
 				}
 			} //if not ACB
-			if (Options.mode != Options.Modes.multiplayer)
+			if (!Options.requestedShutdown && Options.mode != Options.Modes.multiplayer)
 				Common.fadeMusic();
+			if (exitRequested)
+				Options.requestedShutdown = true;
 		}
 
 		private void switchScreenReader()
@@ -601,11 +608,11 @@ namespace TDV
 								prompt = DSound.loadOgg(DSound.NSoundPath + "\\kmp1.ogg");
 								prompt.play();
 							}, () => SapiSpeech.speak("Press the modifier you would like to assign to this action; press ENTER for none.", SapiSpeech.SpeakFlag.interruptable), Options.menuVoiceMode);
-							while (DXInput.isKeyHeldDown()) {
+							while (!Options.requestedShutdown && DXInput.isKeyHeldDown()) {
 								//wait till the user lets up on enter.
 								Application.DoEvents();
 							}
-							while (m == null) {
+							while (!Options.requestedShutdown && m == null) {
 								if (DXInput.isKeyHeldDown(Key.Escape)) {
 									canceledCurrent = true;
 									break;
@@ -613,6 +620,8 @@ namespace TDV
 								m = DXInput.getKeys();
 								Application.DoEvents();
 							}
+							if (Options.requestedShutdown)
+								return;
 							Common.executeSvOrSr(() =>
 							{
 								prompt.stopOgg();
@@ -624,15 +633,17 @@ namespace TDV
 									prompt = DSound.loadOgg(DSound.NSoundPath + "\\kmp2.ogg");
 									prompt.play();
 								}, () => SapiSpeech.speak("Press the key you would like to assign to this action.", SapiSpeech.SpeakFlag.interruptable), Options.menuVoiceMode);
-								while (DXInput.isKeyHeldDown()) {
+								while (!Options.requestedShutdown && DXInput.isKeyHeldDown()) {
 									//wait till the user lets up on enter.
 									Application.DoEvents();
 								}
 								//Next, get a key
-								while (r == null) {
+								while (!Options.requestedShutdown && r == null) {
 									r = DXInput.getKeys();
 									Application.DoEvents();
 								}
+								if (Options.requestedShutdown)
+									return;
 								Common.executeSvOrSr(() =>
 								{
 									prompt.stopOgg();
@@ -673,13 +684,15 @@ namespace TDV
 								prompt = DSound.loadOgg(DSound.NSoundPath + "\\kmp3.ogg");
 								prompt.play();
 							}, () => SapiSpeech.speak("Press the joystick button you would like to assign to this action."), Options.menuVoiceMode);
-							while (DXInput.isJSButtonHeldDown()) {
+							while (!Options.requestedShutdown && DXInput.isJSButtonHeldDown()) {
 								Application.DoEvents();
 							}
-							while (jsKey == null) {
+							while (!Options.requestedShutdown && jsKey == null) {
 								jsKey = DXInput.getJSKeys();
 								Application.DoEvents();
 							}
+							if (Options.requestedShutdown)
+								return;
 							Common.executeSvOrSr(() =>
 							{
 								prompt.stopOgg();
@@ -701,7 +714,7 @@ namespace TDV
 
 			//Since the parent loop has been broken, the user has pressed escape.
 			//We need to save the new keymap data to a file now so that it will be restored when the game loads
-			if (!deletedMap)
+			if (!Options.requestedShutdown && !deletedMap)
 				KeyMap.saveToFile();
 		}
 
@@ -980,6 +993,8 @@ namespace TDV
 
 		private void getInput()
 		{
+			if (Options.requestedShutdown)
+				return;
 			this.AcceptButton = null;
 			this.CancelButton = null;
 			if (defaultText == null)
@@ -1058,20 +1073,28 @@ namespace TDV
 		/// <returns>The string entered, empty or null if nothing was entered</returns>
 		public String receiveInput(String defaultText, bool password)
 		{
+			if (Options.requestedShutdown)
+				return "";
 			this.defaultText = defaultText;
 			pwd = password;
 			SapiSpeech.enableJAWSHook();
 			pressedEnter = false;
 			DXInput.diDev.Unacquire();
 
-			textBox1.Invoke(new getInputHandler(this.getInput));
-			while (!pressedEnter) {
+			try {
+				textBox1.BeginInvoke(new getInputHandler(this.getInput));
+			} catch (InvalidOperationException) when (Options.requestedShutdown) {
+				return "";
+			}
+			while (!Options.requestedShutdown && !pressedEnter) {
 				Application.DoEvents();
 				Thread.Sleep(10);
 			}
+			if (Options.requestedShutdown)
+				return "";
 			try { SapiSpeech.disableJAWSHook(); } catch (MissingMethodException) { }
 			DXInput.diDev.Acquire();
-			while (DXInput.isKeyHeldDown(Key.Escape))
+			while (!Options.requestedShutdown && DXInput.isKeyHeldDown(Key.Escape))
 				Thread.Sleep(5);
 			return input;
 		}
@@ -1215,9 +1238,9 @@ namespace TDV
 				if (choice != -1) {
 					clip = DSound.LoadSound(DSound.SoundPath + "\\" + s[choice]);
 					DSound.PlaySound(clip, true, false);
-					while (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown())
+					while (!Options.requestedShutdown && (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()))
 						Thread.Sleep(50);
-					while (DSound.isPlaying(clip)) {
+					while (!Options.requestedShutdown && DSound.isPlaying(clip)) {
 						if (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown())
 							break;
 						Thread.Sleep(50);
@@ -1353,17 +1376,17 @@ namespace TDV
 		private static void setSVMode()
 		{
 			int choice = 0;
-			while (choice == 0 && !Options.recordedFallback)
+			while (!Options.requestedShutdown && choice == 0 && !Options.recordedFallback)
 				choice = Common.GenerateMenu("Choose a self-voicing option for menus", new string[] { "Self-voicing: menus will be announced using recorded speech", "Screen-reader: Menus will be read using your screen-reader" }) + 1;
-			if (Options.recordedFallback)
+			if (Options.requestedShutdown || Options.recordedFallback)
 				return;
 			// Don't commit to the options file until the second choice is also selected,
 			// otherwise the user could exit the game before selecting the second choice, leaving the options in an undefined state.
 			// So we either commit everything or nothing at all.
 			int choice2 = 0;
-			while (choice2 == 0 && !Options.recordedFallback)
+			while (!Options.requestedShutdown && choice2 == 0 && !Options.recordedFallback)
 				choice2 = Common.GenerateMenu("Choose a self-voicing option for status messages. These are in-game announcements such as fuel readouts and speed", new string[] { "Self-voicing: Status messages will be announced using recorded speech", "Screen-reader: Status messages will be read using your screen-reader" }) + 1;
-			if (Options.recordedFallback)
+			if (Options.requestedShutdown || Options.recordedFallback)
 				return;
 			Options.menuVoiceMode = (Options.VoiceModes)choice;
 			Options.statusVoiceMode = (Options.VoiceModes)choice2;

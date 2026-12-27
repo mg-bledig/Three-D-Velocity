@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Closing the game during a pause, menu, status prompt or text entry no longer requires another key press or a return to the game window.
 - Switching spectator views now moves audio focus without retiring either aircraft. AI crash sounds no longer freeze other aircraft or delay shutdown.
 
 - Fixed races when aircraft or weapons are added or removed during an update. Holder cleanup now waits for the active callback to finish.

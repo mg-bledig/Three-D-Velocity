@@ -720,6 +720,8 @@ namespace TDV
 
 			System.Diagnostics.Trace.WriteLine("Before interact in " + name);
 			interact();
+			if (Options.requestedShutdown)
+				return;
 			System.Diagnostics.Trace.WriteLine("After interact in " + name);
 
 			if (waitingForHost())
@@ -2765,10 +2767,12 @@ weapon.firingRange);
 			Common.music.stopOgg();
 			Common.startMusic(DSound.SoundPath + "\\ms5.ogg");
 			Interaction.stopAndMute(true, true);
-			while (!checkCommand(Action.pauseGame, true)) {
+			while (!Options.requestedShutdown && !checkCommand(Action.pauseGame, true)) {
 				DXInput.updateKeyboardState();
 				Thread.Sleep(100);
 			}
+			if (Options.requestedShutdown)
+				return;
 			Common.music.stopOgg();
 			Common.startMusic();
 			Options.isPaused = false;
@@ -2961,7 +2965,7 @@ weapon.firingRange);
 				"Exit"
 			}, Options.menuVoiceMode);
 			int mIndex = 0;
-			while (!exitCode) {
+			while (!Options.requestedShutdown && !exitCode) {
 				mIndex = Common.returnSvOrSr(() => Common.sVGenerateMenu("o_i.wav", options, mIndex), () => Common.GenerateMenu("Ok Orion, here are your options.", options, mIndex), Options.menuVoiceMode);
 				switch (mIndex) {
 					case -1:
@@ -3049,6 +3053,8 @@ weapon.firingRange);
 						break;
 				} //switch
 			} //while
+			if (Options.requestedShutdown)
+				return;
 			Options.writeToFile();
 			SapiSpeech.playOrSpeakMenu(DSound.NSoundPath + "\\o_c.wav", "Settings updated");
 			Interaction.resumeAndUnmute();
@@ -3241,8 +3247,10 @@ weapon.firingRange);
 			String number = "";
 			SelfVoice.setPathTo("n");
 			Interaction.stopAndMute(false);
-			while (DXInput.isKeyHeldDown())
+			while (!Options.requestedShutdown && DXInput.isKeyHeldDown())
 				Thread.Sleep(5);
+			if (Options.requestedShutdown)
+				return;
 			SelfVoice.NLS("ens.wav", false);
 			String s = Common.mainGUI.receiveInput();
 			if (s.Equals("")) {
@@ -3565,7 +3573,7 @@ weapon.firingRange);
 			OggBuffer o = DSound.loadOgg(ogg);
 			o.play();
 			long mark = Environment.TickCount;
-			while (o.isPlaying()) {
+			while (!Options.requestedShutdown && o.isPlaying()) {
 				if (allowForSkip && (Environment.TickCount - mark) / 1000 >= 3
 					&& (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()))
 					break;
@@ -3636,7 +3644,7 @@ weapon.firingRange);
 		private void processInput()
 		{
 			try {
-				while (!stopInput) {
+				while (!stopInput && !Options.requestedShutdown) {
 					actionsThreadRunning = true;
 					if (inputPause || Interaction.holderAt(0).haulted) {
 						// An action opening a menu may own the list while waiting for this pause.
@@ -3754,6 +3762,8 @@ weapon.firingRange);
 			}
 			int count = actionsArray.Count;
 			foreach (Action action in actionsArray) {
+				if (Options.requestedShutdown)
+					return;
 				if (Options.mode == Options.Modes.training && !isAI)
 					acHistory.Add(action);
 				switch (action) {
@@ -3800,7 +3810,7 @@ weapon.firingRange);
 
 					case Action.requestRefuel:
 						requestRefuel();
-						while (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown())
+						while (!Options.requestedShutdown && (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown()))
 							Thread.Sleep(10);
 						break;
 					case Action.throttleUp:
@@ -3856,7 +3866,7 @@ weapon.firingRange);
 								playSound(lockBrokenSound, true, false);
 							} else {
 								bool gotLock = registerLock();
-								while (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown())
+								while (!Options.requestedShutdown && (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown()))
 									Thread.Sleep(5);
 								if (gotLock && isSender())
 									Client.addData(Action.registerLock, id, weapon.lockIndex);
@@ -3944,7 +3954,7 @@ weapon.firingRange);
 						break;
 					case Action.optionsMenu:
 						optionsMenu();
-						while (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown())
+						while (!Options.requestedShutdown && (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown()))
 							Thread.Sleep(10);
 						break;
 					case Action.exitGame:
@@ -3992,7 +4002,8 @@ weapon.firingRange);
 
 		private void resumeInput()
 		{
-			inputPause = false;
+			if (!Options.requestedShutdown)
+				inputPause = false;
 		}
 
 		private void terminateInput()
@@ -4147,12 +4158,14 @@ weapon.firingRange);
 				Interaction.stopAndMute(false);
 				ATCMessage.play();
 				long mark = Environment.TickCount;
-				while (ATCMessage.isPlaying()) {
+				while (!Options.requestedShutdown && ATCMessage.isPlaying()) {
 					if ((Environment.TickCount - mark) / 1000 >= 3 && (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()))
 						break;
 					Thread.Sleep(10);
 				}
 				ATCMessage.stopOgg();
+				if (Options.requestedShutdown)
+					return;
 				Interaction.resumeAndUnmute();
 				for (int i = 3; i <= 6; i++)
 					Mission.createNewFighter(i, 15);
@@ -4497,6 +4510,8 @@ weapon.firingRange);
 					e = statusMode(Status.integrity, SapiSpeech.SpeakFlag.none);
 				else if (DXInput.isKeyHeldDown(Key.Tab, false)) {
 					t = executeTABStatusCommand();
+					if (Options.requestedShutdown)
+						return;
 					if (!t) {
 						Interaction.resumeAndUnmute();
 						resumeInput();
@@ -4511,9 +4526,9 @@ weapon.firingRange);
 				Interaction.stopAndMute(false);
 			}
 			if (e || t) {
-				while (DXInput.isKeyHeldDown() && !hit())
+				while (!Options.requestedShutdown && DXInput.isKeyHeldDown() && !hit())
 					Thread.Sleep(0);
-				while (Common.returnSvOrSr(() => SelfVoice.isThreadRunning(), () => SapiSpeech.isSpeaking(), Options.statusVoiceMode)) {
+				while (!Options.requestedShutdown && Common.returnSvOrSr(() => SelfVoice.isThreadRunning(), () => SapiSpeech.isSpeaking(), Options.statusVoiceMode)) {
 					if (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown() || hit())
 						break;
 					Thread.Sleep(5);
@@ -4531,8 +4546,10 @@ weapon.firingRange);
 				bool target = false; //true if wants opponent's info
 				pauseInput();
 				Interaction.stopAndMute(false);
-				while (DXInput.isKeyHeldDown() && !hit())
+				while (!Options.requestedShutdown && DXInput.isKeyHeldDown() && !hit())
 					Thread.Sleep(5);
+				if (Options.requestedShutdown)
+					return false;
 				Common.executeSvOrSr(() =>
 				{
 					SelfVoice.setPathTo("n");
@@ -4542,14 +4559,16 @@ weapon.firingRange);
 					SapiSpeech.purge();
 					SapiSpeech.speak("Status");
 				}, Options.statusVoiceMode);
-				while (DXInput.isKeyHeldDown(Key.Tab))
+				while (!Options.requestedShutdown && DXInput.isKeyHeldDown(Key.Tab))
 					Thread.Sleep(5);
-				while ((k = DXInput.getKeyPressed()) == Key.Unknown && !hit())
+				while (!Options.requestedShutdown && (k = DXInput.getKeyPressed()) == Key.Unknown && !hit())
 					Thread.Sleep(0);
+				if (Options.requestedShutdown)
+					return false;
 				if (DXInput.isKeyHeldDown(Key.Tab)) {
 					if (!weapon.isValidLock()) {
 						//Make sure we don't fall through to another status mode issueance.
-						while (DXInput.isKeyHeldDown(Key.Tab))
+						while (!Options.requestedShutdown && DXInput.isKeyHeldDown(Key.Tab))
 							Thread.Sleep(5);
 						return false;
 					}
@@ -4561,19 +4580,21 @@ weapon.firingRange);
 						SapiSpeech.speak(Common.getFriendlyNameOf(weapon.getLockedTarget().name));
 					}, (Options.isPlayingOnline)?Options.VoiceModes.screenReader:Options.statusVoiceMode);
 					target = true;
-					while (DXInput.isKeyHeldDown(Key.Tab))
+					while (!Options.requestedShutdown && DXInput.isKeyHeldDown(Key.Tab))
 						Thread.Sleep(5);
-					while (DXInput.isKeyHeldDown() && !hit())
+					while (!Options.requestedShutdown && DXInput.isKeyHeldDown() && !hit())
 						Thread.Sleep(5);
-					while ((k = DXInput.getKeyPressed()) == Key.Unknown && !hit())
+					while (!Options.requestedShutdown && (k = DXInput.getKeyPressed()) == Key.Unknown && !hit())
 						Thread.Sleep(0);
 				} //if TAB second time
 
+				if (Options.requestedShutdown)
+					return false;
 				switch (k) {
 					case Key.LeftShift:
 					case Key.RightShift:
 						Key theKey = Key.Unknown;
-						while (theKey == Key.Unknown) {
+						while (!Options.requestedShutdown && theKey == Key.Unknown) {
 							if (DXInput.isKeyHeldDown(Key.F))
 								theKey = Key.F;
 							if (!DXInput.IsShift())
