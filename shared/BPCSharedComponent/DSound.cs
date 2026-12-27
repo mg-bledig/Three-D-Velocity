@@ -11,6 +11,7 @@ using SharpDX.X3DAudio;
 using SharpDX.XAudio2;
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -59,17 +60,25 @@ namespace BPCSharedComponent.ExtendedAudio
 			SoundPath = "s";
 			NSoundPath = SoundPath + "\\n";
 			NumPath = NSoundPath + "\\ns";
-			mainSoundDevice = new XAudio2();
-			mainMasteringVoice = new MasteringVoice(mainSoundDevice);
-			x3DAudio = new X3DAudio((Speakers)mainMasteringVoice.ChannelMask);
-			musicDevice = new XAudio2();
-			musicMasteringVoice = new MasteringVoice(musicDevice);
-			alwaysLoudDevice = new XAudio2();
-			alwaysLoudMasteringVoice = new MasteringVoice(alwaysLoudDevice);
-			cutScenesDevice = new XAudio2();
-			cutScenesMasteringVoice = new MasteringVoice(cutScenesDevice);
-			//get the listener:
-			setListener();
+			try {
+				mainSoundDevice = new XAudio2();
+				mainMasteringVoice = new MasteringVoice(mainSoundDevice);
+				x3DAudio = new X3DAudio((Speakers)mainMasteringVoice.ChannelMask);
+				musicDevice = new XAudio2();
+				musicMasteringVoice = new MasteringVoice(musicDevice);
+				alwaysLoudDevice = new XAudio2();
+				alwaysLoudMasteringVoice = new MasteringVoice(alwaysLoudDevice);
+				cutScenesDevice = new XAudio2();
+				cutScenesMasteringVoice = new MasteringVoice(cutScenesDevice);
+				//get the listener:
+				setListener();
+				lock (activePlayback)
+					shuttingDown = false;
+			}
+			catch {
+				cleanUp();
+				throw;
+			}
 		}
 
 		/// <summary>
@@ -296,10 +305,55 @@ namespace BPCSharedComponent.ExtendedAudio
 		/// </summary>
 		public static void cleanUp()
 		{
-			musicMasteringVoice.Dispose();
-			musicDevice.Dispose();
-			mainMasteringVoice.Dispose();
-			mainSoundDevice.Dispose();
+			OggBuffer[] playing;
+			lock (activePlayback) {
+				shuttingDown = true;
+				playing = new OggBuffer[activePlayback.Count];
+				activePlayback.CopyTo(playing);
+			}
+			// Workers unregister themselves. Never wait for one while holding the registry lock.
+			foreach (OggBuffer sound in playing)
+				sound.stopOgg();
+			releaseDevice(ref cutScenesMasteringVoice, ref cutScenesDevice);
+			releaseDevice(ref alwaysLoudMasteringVoice, ref alwaysLoudDevice);
+			releaseDevice(ref musicMasteringVoice, ref musicDevice);
+			releaseDevice(ref mainMasteringVoice, ref mainSoundDevice);
+		}
+
+		private static readonly HashSet<OggBuffer> activePlayback = new HashSet<OggBuffer>();
+		private static bool shuttingDown;
+
+		internal static void registerPlayback(XAudio2 device, OggBuffer sound)
+		{
+			lock (activePlayback) {
+				if (device == null || device.IsDisposed)
+					throw new ObjectDisposedException(nameof(XAudio2));
+				if (device == musicDevice || device == cutScenesDevice ||
+					device == mainSoundDevice || device == alwaysLoudDevice) {
+					if (shuttingDown)
+						throw new ObjectDisposedException(nameof(DSound));
+					activePlayback.Add(sound);
+				}
+			}
+		}
+
+		internal static void unregisterPlayback(OggBuffer sound)
+		{
+			lock (activePlayback)
+				activePlayback.Remove(sound);
+		}
+
+		private static void releaseDevice(ref MasteringVoice master, ref XAudio2 device)
+		{
+			if (master != null) {
+				master.DestroyVoice();
+				master.Dispose();
+				master = null;
+			}
+			if (device != null) {
+				device.Dispose();
+				device = null;
+			}
 		}
 
 		/// <summary>
