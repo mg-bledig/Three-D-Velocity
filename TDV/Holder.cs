@@ -6,259 +6,303 @@
 * Copyright (C) Munawar Bijani
 */
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.Threading;
-
 
 namespace TDV
 {
 	public class Holder
 	{
-		protected Object lockObject;
+		// Membership and the right to run callbacks are protected by this guard.
+		// Never call game code, dispose resources or wait for a worker under it.
+		private readonly object guard = new object();
+		private readonly List<object> projectors = new List<object>();
+		private readonly Queue<object> retired = new Queue<object>();
+		private int version;
 		private bool added;
-		protected long startMarker;
 		private Thread thread;
-		protected ArrayList projectors;
-		protected bool done;
-		protected int count;
-		protected bool requestedHault;
-		private bool haultBecausePaused;
-		private bool m_haulted;
-		protected bool modifiedProjectorList;
-		protected bool running; //Used for Interaction.clearData and terminateProjectors.
+		private Thread callbackOwner;
+		private volatile bool running;
+		private volatile bool stopRequested;
+		private volatile bool requestedHault;
+		private volatile bool m_haulted;
 
 		public bool haulted
 		{
-			get
-			{
-				return (m_haulted);
-			}
-			set
-			{
-				m_haulted = value;
-			}
+			get { return m_haulted; }
+			set { m_haulted = value; }
 		}
 
-		public Holder()
+		public virtual void add(object item)
 		{
-			lockObject = new object();
-			projectors = new ArrayList();
-		}
-
-		public virtual void add(Object p)
-		{
-			lock (lockObject)
+			lock (guard)
 			{
-				modifiedProjectorList = true;
-				projectors.Add(p);
-				System.Diagnostics.Trace.WriteIf(p as Projector != null, "Added " + p.ToString() + ", running " + running);
-				added = true;
+				// Projector.Equals compares IDs. Membership belongs to the actual instance.
+				foreach (object member in projectors)
+					if (ReferenceEquals(member, item))
+						return;
+				foreach (object member in retired)
+					if (ReferenceEquals(member, item))
+						return;
+				if (!stopRequested)
+				{
+					projectors.Add(item);
+					added = true;
+					version++;
+					return;
+				}
+				// A creation already in progress when shutdown started still needs cleanup.
+				retired.Enqueue(item);
 			}
+			drainIfIdle();
 		}
 
-		public void remove(Object p)
+		public void remove(object item)
 		{
-			lock (projectors)
-				projectors.Remove(p);
-			Interaction.removeFromObjectTable(((Projector)p).id);				 //if object was prematurely terminated, .kill will not be called.
-			modifiedProjectorList = true;
-			/*This condition is here mainly for FFA games where
-			 * if the last aircraft gets shot down and there is one remaining, the AI thread pool would have 0 projectors.
-			 * This would cause this thread to terminate prematurely and when a new player enters the game, the last aircraft standing in the alst match would not
-			 * see the object update.
-			 * */
-			if (Options.mode == Options.Modes.freeForAll && projectors.Count == 0)
-				added = false; //Stop game from exiting if 0 opponents exist
+			lock (guard)
+			{
+				int i = projectors.FindIndex(member => ReferenceEquals(member, item));
+				if (i < 0)
+					return;
+				retired.Enqueue(projectors[i]);
+				projectors.RemoveAt(i);
+				version++;
+				if (projectors.Count == 0 && Options.mode == Options.Modes.freeForAll)
+					added = false;
+			}
+			drainIfIdle();
 		}
 
-		/// <summary>
-		/// Starts the running thread on this Holder if it isn't already running.
-		/// </summary>
 		public void startThread()
 		{
-			System.Diagnostics.Trace.WriteLine("Starting holder, running state is already " + running);
-			if (running)
-				return;
-			done = false;
-			thread = new Thread(activate);
-			thread.Start();
+			lock (guard)
+			{
+				if (running || stopRequested)
+					return;
+				thread = new Thread(activate);
+				running = true;
+				try { thread.Start(); }
+				catch { running = false; throw; }
+			}
 		}
 
-		protected virtual void activate()
+		private void activate()
 		{
 			try
 			{
-				running = true;
-				while (true)
+				while (!stopRequested)
 				{
-					modifiedProjectorList = false;
-					startMarker = Environment.TickCount;
-					count = 0;
-					hault(); //will block here if asked to do so,
-					//and then move on when released.
-					lock (lockObject)
-					{
-						foreach (Object o in projectors)
-						{
-							Projector p = (Projector)o;
-							if (!p.isTerminated)
-							{
-								p.move();
-							}
-							else
-							{
-								p.freeResources();
-								remove(p);
-							}
-							if (modifiedProjectorList) //IE: if object requested another object to be added to this holder
-								break;
-						} //foreach
-					} //lock
-					long executionTime = Environment.TickCount - startMarker;
-					if (executionTime < Common.intervalMS)
-						Thread.Sleep((int)(Common.intervalMS - executionTime));
-
-					/* BUG FIX:
-					 * We need to have the added check below since
-					 * in an online game, holder[1] will have 0 projectors until a player connects to the FFA.
-					 * This would cause the holder to terminate, so when the player connected and
-					 * moved, the move would not register.
-					 * */
-					if (projectors.Count == 0 && (added
-						|| Interaction.isFFAFinished()
-					|| Options.abortGame
-					|| Options.serverEndedGame
-					|| Options.requestedShutdown))
-					{
-						running = false;
-						done = true;
-						System.Diagnostics.Trace.WriteLine("Holder ended: " + (this is WeaponsHolder));
-						return;
-					}
-				} //while
+					int start = Environment.TickCount;
+					hault();
+					runPass();
+					if (stopRequested || finishAfterPass())
+						break;
+					int remaining = Common.intervalMS - (Environment.TickCount - start);
+					if (remaining > 0)
+						Thread.Sleep(remaining);
+					if (finishWhenEmpty())
+						break;
+				}
 			}
 			catch (Exception e)
 			{
 				Common.handleError(e);
-			} //catch
+			}
+			finally
+			{
+				haulted = false;
+				running = false;
+			}
+		}
+
+		private void runPass()
+		{
+			object[] snapshot;
+			int pass;
+			lock (guard)
+			{
+				if (stopRequested || callbackOwner != null)
+					return;
+				snapshot = projectors.ToArray();
+				pass = version;
+			}
+			foreach (object item in snapshot)
+			{
+				lock (guard)
+				{
+					if (pass != version || stopRequested || callbackOwner != null)
+						break;
+					callbackOwner = Thread.CurrentThread;
+				}
+				try { update(item); }
+				finally { drainRetired(true); }
+			}
+		}
+
+		protected virtual void update(object item)
+		{
+			Projector p = (Projector)item;
+			if (p.isTerminated)
+				remove(p);
+			else
+				p.move();
+		}
+
+		protected virtual bool finishAfterPass() { return false; }
+
+		protected virtual bool finishWhenEmpty()
+		{
+			bool finished = Interaction.isFFAFinished() || Options.abortGame
+				|| Options.serverEndedGame || Options.requestedShutdown;
+			lock (guard)
+			{
+				// An empty FFA holder must remain available for new players.
+				if (projectors.Count != 0 || !(added || finished))
+					return false;
+				stopRequested = true;
+				return true;
+			}
 		}
 
 		public bool stopped
 		{
-			get { return (done); }
+			get { lock (guard) return stopRequested && !running && callbackOwner == null && retired.Count == 0; }
 		}
 
 		public Thread getAssociatedThread()
 		{
-			return (thread);
+			lock (guard) return thread;
 		}
 
 		public bool isEmpty()
 		{
-			return (projectors == null || projectors.Count == 0);
+			lock (guard) return projectors.Count == 0;
 		}
 
 		public bool changeHaultStatus()
 		{
-			lock (lockObject)
-				return (requestedHault = !requestedHault);
+			lock (guard) return requestedHault = !requestedHault;
 		}
+
 		public bool changeHaultStatus(bool status)
 		{
-			lock (lockObject)
-			{
-				requestedHault = status;
-				return requestedHault;
-			} //lock
+			lock (guard) return requestedHault = status;
 		}
 
-		//stops this holder from moving its projectors until this method
-		//is called again
-		//This method will also cause a hault if
-		//the game is paused.
-		//requestedHault and haultBecausePaused flags work independently of each other.
-		//Therefore, a game could be unpaused but still frozen because requestedHault is set, and vice versa.
-		protected void hault()
+		internal bool waitForHalt()
 		{
-			if (Options.isPaused)
-				haultBecausePaused = true;
-			if (requestedHault || haultBecausePaused)
-			{
-				while (requestedHault || haultBecausePaused)
-				{
-					System.Diagnostics.Trace.WriteLine("In pause state");
-					if (Interaction.isGameFinished() && !Options.isLoading)
-					{ //during load, gameFinished may be true because objects are cleared
-						requestedHault = false; //don't hault again,
-						//since objects need to clean up.
-						haultBecausePaused = false;
-						break;
-					}
-					if (haultBecausePaused)
-					{
-						if (!Options.isPaused)
-							haultBecausePaused = false;
-					} //if haulted because the game paused
-					//Now we've done everything,
-					//like mute if we have to, so signal a hault success.
-					if (!haulted)
-						haulted = true;
-					Thread.Sleep(200);
-				} //while requestedHault || haultBecausePaused
-				haulted = false;
-			} //if requested hault
+			while (!haulted && !stopRequested)
+				Thread.Sleep(10);
+			return !stopRequested;
 		}
 
-		/// <summary>
-		/// Clears this holder, but does not stop it.
-		/// </summary>
+		private void hault()
+		{
+			while (!stopRequested && (requestedHault || Options.isPaused))
+			{
+				if (Interaction.isGameFinished() && !Options.isLoading)
+				{
+					requestedHault = false;
+					break;
+				}
+				haulted = true;
+				Thread.Sleep(200);
+			}
+			haulted = false;
+		}
+
 		public void clear()
 		{
-			lock (lockObject)
-			{
-				Projector p = null;
-				Weapons w = null;
-				foreach (Object o in projectors)
-				{
-					if ((p = o as Projector) != null)
-					{
-						p.requestingTerminate();
-						p.freeResources();
-						Interaction.removeFromObjectTable(p.id);
-					}
-					else if ((w = o as Weapons) != null)
-					{
-						Weapons.requestedClear = true;
-						w.use();
-						Weapons.requestedClear = false;
-					}
-				}
-				projectors.Clear();
-				modifiedProjectorList = true;
-			}
-			added = false;
+			detachAll(false, null);
 		}
 
-		/// <summary>
-		/// Determines if this holder is ticking. Note that holders can be running and empty at the same time
-		/// such as in an online game where a spectator is waiting for aircraft to join.
-		/// </summary>
-		/// <returns>True if the holder is ticking, false otherwise.</returns>
-		public bool isRunning()
+		// In-flight load runs inside the player's move. Keep that instance alive while
+		// the old world is cleared, then let load() re-register it with the saved ID.
+		internal bool clearForLoad(Projector player)
 		{
-			return running;
+			return detachAll(false, player);
 		}
 
-		/// <summary>
-		/// Clears the holder and stops the holder thread.
-		/// </summary>
 		public void stopNow()
 		{
-			bool added2 = added;
-			clear();
-			added = added2; //clear sets added to false, but we may not want that here.
-			done = true;
+			detachAll(true, null);
 		}
 
+		private bool detachAll(bool stop, Projector retained)
+		{
+			bool loadingOnWorker;
+			lock (guard)
+			{
+				// A concurrent remove or stop may already own the player's cleanup.
+				if (retained != null && (stopRequested || !projectors.Exists(p => ReferenceEquals(p, retained))))
+					return false;
+				stopRequested |= stop;
+				foreach (object item in projectors)
+					if (!ReferenceEquals(item, retained))
+						retired.Enqueue(item);
+				projectors.Clear();
+				version++;
+				added = false;
+				loadingOnWorker = retained != null && callbackOwner == Thread.CurrentThread;
+			}
+			if (retained != null)
+				Interaction.removeFromObjectTable(retained.id, retained);
+			if (loadingOnWorker)
+				drainRetired(false);
+			else
+				drainIfIdle();
+			return true;
+		}
+
+		private void drainIfIdle()
+		{
+			lock (guard)
+			{
+				if (callbackOwner != null || retired.Count == 0)
+					return;
+				callbackOwner = Thread.CurrentThread;
+			}
+			drainRetired(true);
+		}
+
+		// Only the callback owner drains. Keep the head visible until cleanup returns
+		// so duplicate removes, clears and recursive callbacks cannot retire it twice.
+		private void drainRetired(bool releaseOwner)
+		{
+			Exception failure = null;
+			while (true)
+			{
+				object item;
+				lock (guard)
+				{
+					if (retired.Count == 0)
+					{
+						if (releaseOwner)
+							callbackOwner = null;
+						break;
+					}
+					item = retired.Peek();
+				}
+				try { release(item); }
+				catch (Exception e) { if (failure == null) failure = e; }
+				finally { lock (guard) retired.Dequeue(); }
+			}
+			if (failure != null)
+				throw failure;
+		}
+
+		protected virtual void release(object item)
+		{
+			Projector p = (Projector)item;
+			try
+			{
+				if (!p.isTerminated)
+					p.requestingTerminate();
+				p.freeResources();
+			}
+			finally { Interaction.removeFromObjectTable(p.id, p); }
+		}
+
+		public bool isRunning() { return running; }
 	}
 }

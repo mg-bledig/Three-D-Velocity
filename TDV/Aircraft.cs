@@ -692,9 +692,7 @@ namespace TDV
 			}
 			System.Diagnostics.Trace.WriteLine("Before readyToTerminate check for " + name);
 			if (readyToTerminate()) {
-				freeResources();
-				if (!isAI)
-					terminateInput();
+				// The holder owns final cleanup once this movement callback returns.
 				isProjectorStopped = true;
 				return;
 			}
@@ -2743,8 +2741,8 @@ weapon.firingRange);
 
 		public override bool readyToTerminate()
 		{
-			if (requestedLand)
-				return false; //don't terminate if landing.
+			if (requestedLand && !isRequestedTerminated)
+				return false; // A forced clear must not wait for another landing tick.
 			if (destroyed != null && DSound.isPlaying(destroyed))
 				return false;
 			System.Diagnostics.Trace.WriteLine($"ready to terminate for {name} is {base.readyToTerminate()}");
@@ -2876,6 +2874,13 @@ weapon.firingRange);
 			DSound.unloadSound(ref courseClickSound);
 		}
 
+		private void releaseFlightResources()
+		{
+			base.freeResources();
+			unloadSounds();
+			weapon.freeResources();
+		}
+
 		public override void freeResources()
 		{
 			//If requestingSpectator is true, this means that this craft is requested by someone else to be watched,
@@ -2885,9 +2890,7 @@ weapon.firingRange);
 					Thread.Sleep(10);
 			}
 
-			base.freeResources();
-			unloadSounds();
-			weapon.freeResources();
+			releaseFlightResources();
 			if (!isAI && !Options.initializingLoad)
 				terminateInput();
 			if (!requestingSpectator)
@@ -3382,9 +3385,10 @@ weapon.firingRange);
 
 		public override bool load()
 		{
-			//Player is not re-instantiated, so create a new weapon instance manually
-			//since the last one was destroyed (see Common, loadGame function)
+			// In-flight load retains the active player and its input thread.
 			if (!isAI) {
+				if (!Options.loadedFromMainMenu)
+					releaseFlightResources();
 				loadSounds();
 				createWeaponInstance();
 			}

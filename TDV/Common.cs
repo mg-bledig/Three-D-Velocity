@@ -1145,8 +1145,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		public static void saveGame(int slot)
 		{
 			Holder h = Interaction.holderAt(1);
-			while (!h.haulted)
-				Thread.Sleep(100);
+			if (!h.waitForHalt())
+				return;
 
 			string file = Path.Combine(Addendums.File.appPath, String.Format("mission_save{0}.tdv", slot));
 			string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -1289,11 +1289,12 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 					Options.initializingLoad = true;
 					Holder h = Interaction.holderAt(1);
 					if (h.isRunning()) {
-						while (!h.haulted)
-							Thread.Sleep(100);
+						if (!h.waitForHalt())
+							return false;
 						h.clear();
 					}
-					Interaction.holderAt(0).clear();
+					if (!Interaction.holderAt(0).clearForLoad(Options.loadedFromMainMenu ? null : Mission.player))
+						return false;
 					if (!Options.loadedFromMainMenu)
 						Mission.player.stopRequestingTerminate();
 					Options.initializingLoad = false;

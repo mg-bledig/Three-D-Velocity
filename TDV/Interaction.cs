@@ -155,10 +155,18 @@ namespace TDV
 		}
 		public static void removeFromObjectTable(String id)
 		{
+			removeFromObjectTable(id, null);
+		}
+
+		// A delayed holder cleanup must not unregister a replacement with the same ID.
+		internal static void removeFromObjectTable(string id, Projector expected)
+		{
+			if (id == null)
+				return;
 			Projector p;
 			lock (theArray)
 			{
-				if (!theArray.TryGetValue(id, out p))
+				if (!theArray.TryGetValue(id, out p) || (expected != null && !ReferenceEquals(p, expected)))
 					return;
 				theArray.Remove(id);
 				if (!(p is WeaponBase))
@@ -715,10 +723,10 @@ namespace TDV
 		/// <param name="waitTillHaulted">If true, method will block until weapons are stopped. If false, method will send halt command but will not block.</param>
 		private static void stopWeapons(bool waitTillHaulted)
 		{
-			holderAt(1).changeHaultStatus(true);
-			if (!waitTillHaulted)
-				return;
-			while (!holderAt(1).haulted) ;
+			Holder weapons = holderAt(1);
+			weapons.changeHaultStatus(true);
+			if (waitTillHaulted)
+				weapons.waitForHalt();
 		}
 
 		public static void resumeWeapons()
@@ -755,7 +763,9 @@ namespace TDV
 			{
 				if (!startFight(FightType.betrayal))
 				{
-					endGame();
+					// This objective can finish inside move(). Never wait for our own worker.
+					terminateAllProjectors(false);
+					new Thread(endGame).Start();
 					return;
 				}
 			}

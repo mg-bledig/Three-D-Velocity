@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Fixed races when aircraft or weapons are added or removed during an update. Holder cleanup now waits for the active callback to finish.
 - Fixed a race that could interrupt object lookups or crash multiplayer when aircraft or projectiles appeared or disappeared during a scan.
 - Fixed multiplayer hangs when a connection closes between messages or partway through a message. Pending requests now stop waiting on disconnect.
 - Added speech fallback between Windows SAPI, screen readers and recorded menus when a speech engine is unavailable. Saved voice preferences are retained.
