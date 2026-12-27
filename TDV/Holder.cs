@@ -191,9 +191,18 @@ namespace TDV
 
 		internal bool waitForHalt()
 		{
-			while (!haulted && !stopRequested)
+			// A cancelled pause must never be mistaken for permission to save or load.
+			var wait = System.Diagnostics.Stopwatch.StartNew();
+			while (!stopRequested && !Options.requestedShutdown && (requestedHault || Options.isPaused)) {
+				if (haulted)
+					return true;
+				if (wait.ElapsedMilliseconds >= 5000) {
+					System.Diagnostics.Trace.TraceWarning("Timed out waiting for the holder to pause.");
+					return false;
+				}
 				Thread.Sleep(10);
-			return !stopRequested;
+			}
+			return false;
 		}
 
 		private void hault()

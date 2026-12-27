@@ -16,6 +16,7 @@ using System.Net; //for IPAddress
 using System.Net.Sockets; //for TcpClient and listener
 using System.Collections; //for ArrayList
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Globalization;
 
@@ -331,7 +332,7 @@ namespace TDVServer
 		private static WebClient webClient;
 		private static List<Player> returns;
 		private static bool testing = false;
-		private static bool crash = false;
+		private static volatile bool crash = false;
 		private static bool rebooting = false;
 		private static DateTime totalRebootTime;
 		private static int elapsedRebootTime = -1;
@@ -344,7 +345,7 @@ namespace TDVServer
 		private static Dictionary<String, Player> clientList;
 		private static Thread checkThread;
 		private static Object lockObject, fileLock, chatFileLocker, returnLock;
-		private static Dictionary<String, Game> gameList;
+		private static ConcurrentDictionary<String, Game> gameList;
 		private static Dictionary<String, ChatRoom> chatRooms;
 		private static TcpListener[] connections;
 		private static Thread inputThread;
@@ -415,7 +416,7 @@ namespace TDVServer
 			}
 			dayMsg = "";
 			loadSettings();
-			inputThread = new Thread(inputHandler);
+			inputThread = new Thread(inputHandler) { IsBackground = true };
 			inputThread.Start();
 			try {
 				ports = ((testing) ? new int[] { 31111 } : new int[] { 4444, 4445, 4567, 6969, 60385, 32000 });
@@ -427,7 +428,7 @@ namespace TDVServer
 				currentDay = DateTime.Now;
 				output(LoggingLevels.indiscriminate, "Initializing...");
 				clientList = new Dictionary<String, Player>();
-				gameList = new Dictionary<String, Game>();
+				gameList = new ConcurrentDictionary<String, Game>();
 				chatRooms = new Dictionary<String, ChatRoom>();
 				createFFA();
 				createChatRoom("Foo Bar");
@@ -464,6 +465,10 @@ namespace TDVServer
 			try {
 				listener = (TcpListener)result.AsyncState;
 				c = listener.EndAcceptTcpClient(result);
+				if (crash) {
+					c.Close();
+					return;
+				}
 				String callSign = null;
 				output(LoggingLevels.debug, "Client connected!");
 				//Next, client will send call sign to server.
@@ -496,8 +501,10 @@ namespace TDVServer
 					responses |= LoginMessages.messageOfTheDay;
 				sendConnectResponse(c, responses, serverTag, dayMsg);
 				lock (returnLock) {
-					Player p = null;
-					returns.Add(p = new Player(serverTag, callSign, admin, c));
+					if (crash)
+						c.Close();
+					else
+						returns.Add(new Player(serverTag, callSign, admin, c));
 				} //lock
 			}
 			catch (Exception e) {
@@ -510,16 +517,18 @@ namespace TDVServer
 				} else {
 					output(LoggingLevels.debug, "ok");
 				} //if !error
-				clientConnected(listener);
+				if (!crash)
+					clientConnected(listener);
 			}
 		}
 
 		private static void clientConnected(TcpListener listener)
 		{
-			int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-			listener.BeginAcceptTcpClient(new AsyncCallback(whenConnectionMade),
-			   listener);
-			output(LoggingLevels.info, "Listening for connection on port " + port);
+			try {
+				listener.BeginAcceptTcpClient(whenConnectionMade, listener);
+			} catch (InvalidOperationException) when (crash) {
+				// Shutdown stopped the listener between the check and the rearm.
+			}
 		}
 
 		/// <summary>
@@ -733,7 +742,16 @@ namespace TDVServer
 								clientList[tag].team = TeamColors.none;
 							else
 								clientList[tag].team = (TeamColors)rcvData.ReadInt32();
+							if (gameType != Game.GameType.oneOnOne && gameType != Game.GameType.teamDeath) {
+								refuseGame(clientList[tag], "This game type is not available.");
+								break;
+							}
+							clientList[tag].entryMode = 0;
 							createdGame = createNewGame(tag, gameType);
+							if (createdGame == null) {
+								refuseGame(clientList[tag], "The game could not be created.");
+								break;
+							}
 							sendMessage(nc + " Has created a new " + createdGame.getTitle() + ". The game is open to new players.", client);
 							break;
 
@@ -759,8 +777,11 @@ namespace TDVServer
 
 						case CSCommon.cmd_joinFreeForAll:
 							clientList[tag].entryMode = rcvData.ReadInt32();
-							sendMessage(clientList[tag].name + " has joined F F A", client);
-							joinFFA(tag);
+							string pilot = clientList[tag].name;
+							if (joinFFA(tag))
+								sendMessage(pilot + " has joined F F A", client);
+							else
+								refuseGame(clientList[tag], "Free For All is not available.");
 							break;
 
 						case CSCommon.cmd_joinGame:
@@ -808,6 +829,10 @@ namespace TDVServer
 		public static void returnFromGame(String tag, Player p, bool keepOnServer)
 		{
 			try {
+				if (crash) {
+					p.client.Close();
+					return;
+				}
 				if (keepOnServer) {
 					p.host = false;
 					lock (returnLock) {
@@ -859,9 +884,14 @@ namespace TDVServer
 			String id = getID(gameList);
 			Game g = new Game(id, type);
 			g.gameFinished += gameFinishedEvent;
-			gameList.Add(id, g);
+			if (!gameList.TryAdd(id, g)) {
+				g.gameFinished -= gameFinishedEvent;
+				g.setForceGameEnd(null);
+				return null;
+			}
 			if (tag != null) {
-				g.add(clientList[tag]);
+				if (!g.add(clientList[tag]))
+					return null;
 				clientList.Remove(tag);
 				modifiedClientList = true;
 			}
@@ -883,9 +913,10 @@ namespace TDVServer
 		/// <param name="sender">The game instance to flush</param>
 		private static void gameFinishedEvent(Game sender)
 		{
-			gameList.Remove(sender.id);
 			output(LoggingLevels.debug, "Game " + sender.id + " ended.");
 			sender.gameFinished -= gameFinishedEvent;
+			Game removed;
+			gameList.TryRemove(sender.id, out removed);
 		}
 
 		/// <summary>
@@ -897,18 +928,17 @@ namespace TDVServer
 		private static String joinGame(String tag, String id)
 		{
 			output(LoggingLevels.debug, "Joining game " + id + " using client " + tag);
-			if (!gameList.ContainsKey(id)) {
-				output(LoggingLevels.error, "ERROR: id " + id + " doesn't exist.");
-				CSCommon.sendResponse(clientList[tag].client, false);
+			Game game;
+			Player player = clientList[tag];
+			if (!gameList.TryGetValue(id, out game) || !game.isOpen(tag, player.entryMode)) {
+				CSCommon.sendResponse(player.client, false);
 				return null;
 			}
-			String name = gameList[id].ToString();
-			if (!gameList[id].isOpen(tag, clientList[tag].entryMode)) {
-				CSCommon.sendResponse(clientList[tag].client, false);
+			String name = game.ToString();
+			if (!game.add(player, true)) {
+				CSCommon.sendResponse(player.client, false);
 				return null;
 			}
-			CSCommon.sendResponse(clientList[tag].client, true);
-			gameList[id].add(clientList[tag]);
 			clientList.Remove(tag);
 			modifiedClientList = true;
 			output(LoggingLevels.debug, "ok");
@@ -923,8 +953,7 @@ namespace TDVServer
 		private static bool joinFFA(String tag)
 		{
 			foreach (Game g in gameList.Values) {
-				if (g.type == Game.GameType.freeForAll) {
-					g.add(clientList[tag]);
+				if (g.type == Game.GameType.freeForAll && g.add(clientList[tag])) {
 					clientList.Remove(tag);
 					modifiedClientList = true;
 					return true;
@@ -953,6 +982,8 @@ namespace TDVServer
 			if ((logLevel & LoggingLevels.chat) == LoggingLevels.chat) {
 				Console.WriteLine(DateTime.Now.ToString("MMMM/d/yyyy") + ": " + text + " [chat]");
 				lock (chatFileLocker) {
+					if (theChatFile == null)
+						return;
 					theChatFile.WriteLine(DateTime.Now.ToString("MMMM/d/yyyy"));
 					theChatFile.WriteLine(text);
 					theChatFile.WriteLine();
@@ -967,6 +998,8 @@ namespace TDVServer
 				String outputString = text + ((l != LoggingLevels.indiscriminate) ? (" [" + l.ToString() + "]") : "");
 				System.Console.WriteLine(outputString);
 				lock (fileLock) {
+					if (theFile == null)
+						return;
 					theFile.Write(outputString + Environment.NewLine);
 					theFile.Flush();
 				}
@@ -1225,31 +1258,45 @@ namespace TDVServer
 			return room.type == RoomTypes.password;
 		}
 
+		internal static void refuseGame(Player player, string reason)
+		{
+			// Creation and FFA use notifications, not cmd_resp. Wake the waiting client too.
+			CSCommon.sendData(player.client, CSCommon.buildCMDString(CSCommon.cmd_serverMessage, reason));
+			CSCommon.sendData(player.client, CSCommon.buildCMDString(CSCommon.cmd_gameEnded));
+		}
+
 		private static void cleanUp()
 		{
-			try {
-				output(LoggingLevels.debug, "Cleaning up...");
-				foreach (Game g in gameList.Values)
-					g.setForceGameEnd((rebooting) ? null : "there was a problem with the server.");
-				while (gameList.Count != 0)
-					Thread.Sleep(0);
-				output(LoggingLevels.debug, "All games ended.");
-				for (int i = 0; i < connections.Length; i++)
-					connections[i].Stop();
-				output(LoggingLevels.debug, "Connections closed.");
+			crash = true;
+			foreach (TcpListener listener in connections)
+				listener?.Stop();
+			Game[] games = gameList.Values.ToArray();
+			foreach (Game game in games)
+				game.setForceGameEnd(rebooting ? null : "there was a problem with the server.");
 
-				output(LoggingLevels.debug, "Cleaned up, ending server process.");
-				if (theFile != null) {
-					theFile.Flush();
-					theFile.Close();
-				}
-				if (theChatFile != null) {
-					theChatFile.Flush();
-					theChatFile.Close();
-				}
+			// One budget for all workers, without holding the lobby or admission locks.
+			var wait = Stopwatch.StartNew();
+			var outstanding = new List<string>();
+			foreach (Game game in games) {
+				if (!game.waitForExit((int)Math.Max(0L, 15000 - wait.ElapsedMilliseconds)))
+					outstanding.Add(game.id);
 			}
-			catch (Exception e) {
-				output(LoggingLevels.error, e.Message + e.StackTrace);
+			if (outstanding.Count != 0) {
+				string message = "Shutdown incomplete after 15 seconds. Games still running: "
+					+ string.Join(", ", outstanding) + ". Leaving shared logs open.";
+				Console.Error.WriteLine(message);
+				Environment.ExitCode = 1;
+				return;
+			}
+
+			output(LoggingLevels.debug, "All games ended.");
+			lock (fileLock) {
+				theFile?.Dispose();
+				theFile = null;
+			}
+			lock (chatFileLocker) {
+				theChatFile?.Dispose();
+				theChatFile = null;
 			}
 		}
 

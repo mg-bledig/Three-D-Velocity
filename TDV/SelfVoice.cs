@@ -25,7 +25,7 @@ namespace TDV
 		private static int globalCounter;
 		private static string tempPath;
 		private static bool usingTempPath;
-		public static bool nStop;
+		public static volatile bool nStop;
 		public static long CurrentFreq = 44100;
 		private static string gSFilename;
 		private static bool gNWait;
@@ -33,17 +33,22 @@ namespace TDV
 		private static Thread numThread = null;
 		private static StringBuilder files;
 		private static ExtendedAudioBuffer[] soundFiles;
-		private static bool filesPlaying;
+		private static volatile bool filesPlaying;
+		internal static bool playbackActive => threadRunning || filesPlaying;
 		private static Object locker = new object();
-		private static bool threadRunning = false;
+		private static volatile bool threadRunning = false;
 
 		public static void NumWait()
 		{
-			while (DSound.isPlaying(soundFiles[globalCounter]))
-			{
-				if (nStop)
+			// Limit each recorded word or prompt separately, never the whole utterance.
+			var elapsed = System.Diagnostics.Stopwatch.StartNew();
+			var clip = soundFiles[globalCounter];
+			while (DSound.isPlaying(clip)) {
+				if (nStop || Options.requestedShutdown || elapsed.ElapsedMilliseconds >= 30000) {
+					clip.stop();
 					return;
-				Thread.Sleep(0);
+				}
+				Thread.Sleep(5);
 			}
 		}
 		private static void stopLastFile()
@@ -115,9 +120,8 @@ namespace TDV
 		//this method is called.
 		private static void VoiceNumber()
 		{
-			VoiceNumber(gNumber);
-			purge();
-			threadRunning = false;
+			try { VoiceNumber(gNumber); }
+			finally { finishSpeech(); }
 		}
 
 		private static void v1(string STRNumber)
@@ -251,11 +255,8 @@ namespace TDV
 					if (soundFiles.Length != 1 || NWait)
 						NumWait();
 
-					if (nStop)
-					{
-						filesPlaying = false;
+					if (nStop || Options.requestedShutdown)
 						return;
-					}
 				}
 
 				//next, global counter may be == length
@@ -263,12 +264,12 @@ namespace TDV
 				//so back it up to stop properly.
 				if (globalCounter == soundFiles.Length)
 					globalCounter--;
-				filesPlaying = false;
 			}
 			catch (Exception e)
 			{
 				Common.handleError(e);
 			}
+			finally { filesPlaying = false; }
 		}
 
 		////Specifies filename, defaults NWait to true, and rate to 0--file rate
@@ -324,17 +325,21 @@ namespace TDV
 		//this method is called.
 		private static void NLS()
 		{
-			NLS(gSFilename, gNWait);
-			purge();
-			threadRunning = false;
+			try { NLS(gSFilename, gNWait); }
+			finally { finishSpeech(); }
+		}
+
+		private static void finishSpeech()
+		{
+			try { purge(); }
+			finally { threadRunning = false; }
 		}
 
 		public static void purge(bool waitForThread)
 		{
 			nStop = true; //let a new sound play properly without having to reset NStop to false.
-			if (waitForThread)
-				stopThread();
-			while (filesPlaying)
+			// Keep cancellation asserted until synchronous playback has also returned.
+			while ((waitForThread && threadRunning) || filesPlaying)
 				Thread.Sleep(5);
 			if (!waitForThread)
 			{ //stopthread() waits for thread to stop, so purge is already called and resources are cleaned up.
@@ -390,17 +395,8 @@ namespace TDV
 
 		private static void stopThread()
 		{
-			//guarantee: when thread stops, numThread==null.
-			/*
-			if (numThread != null) {
-				nStop = true;
-				while (numThread != null)
-					Thread.Sleep(5);
-				//nStop will be reset by the thread's termination call to purge()
-			} else
-			 * */
 			nStop = true;
-			while (threadRunning)
+			while (threadRunning || filesPlaying)
 				Thread.Sleep(5);
 			nStop = false; //let another soundplay
 		}

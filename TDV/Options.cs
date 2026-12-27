@@ -135,7 +135,7 @@ namespace TDV
 		private static bool m_RPAutoTrigger = false;
 		private static volatile bool m_requestedShutdown;
 		private static bool m_abortGame;
-		private static bool m_serverEndedGame;
+		private static volatile bool m_serverEndedGame;
 		private static byte m_laps = 3;
 		private static Modes m_mode = Modes.none;
 		////current track to be racing

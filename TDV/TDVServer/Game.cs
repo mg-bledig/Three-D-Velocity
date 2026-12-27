@@ -46,12 +46,13 @@ namespace TDVServer
 		private List<Player> unlockedReturns;
 		public event Server.gameFinishedHandler gameFinished;
 		private bool modifiedClientList;
+		private bool closed; // protected by returnsLock
 		private bool requestPause;
 		private bool paused;
 		private bool canEvaluateGameEnd; //if set, conditions to end the game will be evaluated.
 										 //This flag is set either if this is an FFA game, or when the first player is added to a non-FFA game, since end-of-game
 										 //is most often determined by if there are zero players remaining in the game.
-		private bool forceGameEnd; //if true, this game has been forced to end.
+		private volatile bool forceGameEnd; //if true, this game has been forced to end.
 								   //This may happen if a player in Team Death disconnects, giving the others an unfair advantage (used to thwart cheating!)
 		private String reason; //If forceGameEnd is set, contains the reason why (optional)
 		private string serverMessage; //used to send critical server messages
@@ -97,13 +98,24 @@ namespace TDVServer
 			bColor = -1; gColor = -1; rColor = -1; yColor = -1;
 			if (type == GameType.freeForAll)
 				canEvaluateGameEnd = true;
-			ticker = new Thread(startMonitoringForData);
+			// The foreground server monitor gives game workers a bounded shutdown window.
+			ticker = new Thread(startMonitoringForData) { IsBackground = true };
 			ticker.Start();
 		}
 
-		public bool add(Player p)
+		internal bool waitForExit(int milliseconds)
+		{
+			return ticker.Join(milliseconds);
+		}
+
+		public bool add(Player p, bool acknowledge = false)
 		{
 			lock (returnsLock) {
+				if (closed || forceGameEnd)
+					return false;
+				// Send acceptance before the worker can send the first aircraft packet.
+				if (acknowledge)
+					CSCommon.sendResponse(p.client, true);
 				returns.Add(p);
 			}
 			return true;
@@ -117,8 +129,13 @@ namespace TDVServer
 				returns.Clear();
 			}
 
-			foreach (Player player in unlockedReturns)
-				add(player.tag, player);
+			foreach (Player player in unlockedReturns) {
+				if (!add(player.tag, player)) {
+					clientList.Remove(player.tag);
+					Server.refuseGame(player, "The game could not add your aircraft.");
+					Server.returnFromGame(player.tag, player, true);
+				}
+			}
 			unlockedReturns.Clear();
 		}
 
@@ -176,8 +193,8 @@ namespace TDVServer
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_distributeServerTag, info.id, info.name, (byte)info.objectType,
 								(short)0));
 					}
-					if (type == GameType.freeForAll) {
-						output(LoggingLevels.debug, "FFA, Starting local player...");
+					if (type == GameType.freeForAll || (p.entryMode == 1 && gameStarted)) {
+						output(LoggingLevels.debug, "Starting local player...");
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_startGame));
 					} //if FFA
 					clientList[tag] = p;
@@ -219,8 +236,7 @@ namespace TDVServer
 			const int waitTime = 10;
 			while (true) {
 				try {
-					if (returns.Count > 0)
-						enterPendingPlayers();
+					enterPendingPlayers();
 					//pause();
 					lock (lockObject) {
 						modifiedClientList = false;
@@ -234,6 +250,17 @@ namespace TDVServer
 					if (!modifiedClientList)
 						Thread.Sleep(waitTime);
 					if (isGameEnd()) {
+						// Stop admission atomically. Return queued pilots without creating aircraft.
+						Player[] pending;
+						lock (returnsLock) {
+							closed = true;
+							pending = returns.ToArray();
+							returns.Clear();
+						}
+						foreach (Player player in pending) {
+							Server.refuseGame(player, "The game has already ended.");
+							Server.returnFromGame(player.tag, player, true);
+						}
 						output(LoggingLevels.debug, "Doing game ended routine");
 						if (!forceGameEnd) //don't give points if team death player disconnected
 							allocatePoints();
@@ -242,14 +269,11 @@ namespace TDVServer
 								sendMessage("The game has ended.", null);
 							else
 								sendMessage("The game has ended because " + reason, null);
-							propogate(CSCommon.buildCMDString(CSCommon.cmd_gameEnded), null);
-							while (clientList.Count != 0) {
-								foreach (String s in clientList.Keys) {
-									removeFromGame(s, true, DisconnectMethod.midGame); //remove clients one by one
-									break; //release enumerator
-								} //foreach
-							} //while
-						} //if forced to end the game by server-side event.
+						}
+						// Winners and spectators still connected after scoring need the same exit signal.
+						propogate(CSCommon.buildCMDString(CSCommon.cmd_gameEnded), null);
+						foreach (string tag in new List<string>(clientList.Keys))
+							removeFromGame(tag, true, DisconnectMethod.gameEnded);
 
 						if (gameFinished != null)
 							gameFinished(this);
@@ -316,6 +340,10 @@ namespace TDVServer
 									break;
 								sendMessage(rBotId + " has been dropped from the server", null);
 								propogate(CSCommon.buildCMDString(CSCommon.cmd_forceDisconnect, rBotId), null);
+								break;
+
+							case CSCommon.cmd_requestAdmin:
+								CSCommon.sendResponse(client, clientList[tag].admin);
 								break;
 
 							case CSCommon.cmd_whois:
@@ -800,8 +828,8 @@ namespace TDVServer
 
 		public void setForceGameEnd(String reason)
 		{
-			forceGameEnd = true;
 			this.reason = reason;
+			forceGameEnd = true;
 		}
 
 		public void queueCriticalMessage(String message)

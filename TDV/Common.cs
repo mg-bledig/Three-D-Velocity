@@ -611,6 +611,17 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		private static void shutdownThread()
 		{
 			Interaction.terminateAllProjectors(true);
+			SelfVoice.nStop = true;
+			var wait = System.Diagnostics.Stopwatch.StartNew();
+			while (SelfVoice.playbackActive || Interaction.isReadingDestroyed) {
+				if (wait.ElapsedMilliseconds >= 5000) {
+					// Leave the audio device intact if a native call hasn't returned.
+					System.Diagnostics.Trace.WriteLine("Shutdown timed out waiting for announcements.");
+					Environment.Exit(1);
+					return;
+				}
+				Thread.Sleep(5);
+			}
 			SapiSpeech.cleanUp();
 			System.Diagnostics.Trace.WriteLine("Ended all projectors.");
 			if (music != null) {
@@ -840,41 +851,44 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 										break;
 									Options.team = (Projector.TeamColors)team;
 								} //if ! spectator
-								resp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_joinGame, (byte)3, gamesList[option].getId(), team, entryMode));
-							} else // no team death
-								   // The server will return true if the player has been added to the game.
-								resp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_joinGame, (byte)2, gamesList[option].getId(), entryMode));
-							if (resp == null)
+							}
+							Client.beginAdmission(false);
+							resp = Client.getResponse(Options.mode == Options.Modes.teamDeath
+								? CSCommon.buildCMDString(CSCommon.cmd_joinGame, (byte)3, gamesList[option].getId(), team, entryMode)
+								: CSCommon.buildCMDString(CSCommon.cmd_joinGame, (byte)2, gamesList[option].getId(), entryMode));
+							if (resp == null) {
+								Interaction.inOnlineGame = false;
 								return;
-							if (resp.ReadBoolean())
-								Interaction.inOnlineGame = true;
+							}
+							if (!resp.ReadBoolean()) {
+								Client.returnToHangar();
+								SapiSpeech.speak("That game is no longer available.");
+							}
 							break;
 
 						case 2: //create game
-							Client.gameHost = true;
 							int t = Common.returnSvOrSr(() => sVGenerateMenu("", new String[] { "menuc_3_1.wav", "menuc_3_2.wav" }, getServerItems()), () => GenerateMenu("", new string[] { "Death match", "Team death" }, getServerItems()), Options.menuVoiceMode); ;
 							if (t == -1)
 								break;
-							bool inGame = true;
 							switch (t) {
 								case 0: //create one-on-one game
 									Options.mode = Options.Modes.oneOnOne;
+									Options.entryMode = 0;
+									Client.beginAdmission(true);
 									Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_createGame, (byte)1, (int)Options.Modes.oneOnOne));
 									break;
 
 								case 1: //create team death
 									Options.mode = Options.Modes.teamDeath;
 									int color = Common.returnSvOrSr(() =>  sVGenerateMenu("menuc_3_2_i.wav", new String[] { "menuc_3_2_1.wav", "menuc_3_2_2.wav", "menuc_3_2_3.wav", "menuc_3_2_4.wav" }, getServerItems()), () => GenerateMenu("What team would you like to play on?", new string[] { "Blue team", "Green team", "Red team", "Yellow team" }, getServerItems()), Options.menuVoiceMode);
-									if (color == -1) {
-										inGame = false;
+									if (color == -1)
 										break;
-									}
+									Options.entryMode = 0;
+									Client.beginAdmission(true);
 									Options.team = (Projector.TeamColors)color;
 									Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_createGame, (byte)2, (int)Options.Modes.teamDeath, color));
 									break;
 							} //switch
-							if (inGame)
-								Interaction.inOnlineGame = true;
 							break;
 
 						case 3: //store
@@ -985,10 +999,13 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 						fadeMusic();
 						startMusic();
 						startedMusic = false;
-						if (Options.entryMode == 1) //Throw game into capturing loop--usually done by
-							Interaction.waitForPlayers(); //requestCreate, but spectators don't receive this command.
+						if (Interaction.inOnlineGame && Options.entryMode == 1 && !Options.serverEndedGame)
+							Interaction.waitForPlayers();
 						Client.spectatorPending = false;
-						onlineMenuNotifier.WaitOne();
+						if (Interaction.inOnlineGame)
+							Client.waitForOnlineGame();
+						else
+							onlineMenuNotifier.WaitOne();
 						Interaction.inOnlineGame = false;
 						Interaction.inChat = false;
 						fadeMusic();

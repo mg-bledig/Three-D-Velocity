@@ -176,7 +176,9 @@ namespace TDV
 
 		private static LoginMessages m_messages;
 		private static AddOnArgs[] addOns;
-		private static bool m_hostStartedGame;
+		private static volatile bool m_hostStartedGame;
+		private const int waitingForEntry = 1, waitingForFFAStart = 2;
+		private static int awaitingAdmission;
 
 		/// <summary>
 		/// Indicates whether or not the host has started the game yet.
@@ -503,7 +505,13 @@ namespace TDV
 										break;
 
 									case CSCommon.cmd_requestCreate: //Response from server for requestCreate command sent by client.
-										Interaction.createPlayer(cmds.ReadString(), cmds.ReadInt32());
+										string pilotName = cmds.ReadString();
+										int weight = cmds.ReadInt32();
+										// FFA pilots also need the automatic start signal.
+										int nextAdmission = Options.mode == Options.Modes.freeForAll ? waitingForFFAStart : 0;
+										if (Interlocked.CompareExchange(ref awaitingAdmission, nextAdmission, waitingForEntry) != waitingForEntry)
+											break;
+										Interaction.createPlayer(pilotName, weight);
 										addSender(Mission.player.id);
 										if (addOns != null)
 											Mission.player.setAddOns(addOns);
@@ -531,6 +539,10 @@ namespace TDV
 										break;
 
 									case CSCommon.cmd_startGame:
+										if (Options.entryMode == 1)
+											Interlocked.Exchange(ref awaitingAdmission, 0);
+										else
+											Interlocked.CompareExchange(ref awaitingAdmission, 0, waitingForFFAStart);
 										hostStartedGame = true;
 
 										System.Diagnostics.Trace.WriteLine("Host started game");
@@ -538,6 +550,11 @@ namespace TDV
 
 									case CSCommon.cmd_gameEnded:
 										Options.serverEndedGame = true;
+										// A refusal can arrive before any aircraft exists to run endGame.
+										if (Interaction.inOnlineGame) {
+											Common.exitMenus = true;
+											returnToHangar();
+										}
 										break;
 								} //switch
 								System.Diagnostics.Trace.WriteLine("Command: " + t);
@@ -896,9 +913,43 @@ namespace TDV
 			int entryModeFFA = getEntryMode();
 			if (entryModeFFA == -1)
 				return;
-			sendCommand(CSCommon.cmd_joinFreeForAll, entryModeFFA);
 			Options.mode = Options.Modes.freeForAll;
+			beginAdmission(false);
+			sendCommand(CSCommon.cmd_joinFreeForAll, entryModeFFA);
+		}
+
+		internal static void beginAdmission(bool host)
+		{
+			Common.onlineMenuNotifier.Reset();
+			gameHost = host;
+			hostStartedGame = false;
+			Options.serverEndedGame = false;
 			Interaction.inOnlineGame = true;
+			Interlocked.Exchange(ref awaitingAdmission, waitingForEntry);
+		}
+
+		internal static void returnToHangar()
+		{
+			Interlocked.Exchange(ref awaitingAdmission, 0);
+			Options.serverEndedGame = true;
+			Common.onlineMenuNotifier.Set();
+		}
+
+		internal static void waitForOnlineGame()
+		{
+			// A pilot receives requestCreate. FFA spectators receive startGame.
+			// Other spectators have already received a join reply and may wait for their host.
+			bool expectAdmission = Options.entryMode != 1 || Options.mode == Options.Modes.freeForAll;
+			if (expectAdmission && !Common.onlineMenuNotifier.WaitOne(responseTimeoutMs)) {
+				if (Interlocked.Exchange(ref awaitingAdmission, 0) != 0) {
+					Options.serverEndedGame = true;
+					sendCommand(CSCommon.cmd_deleteFromGame);
+					SapiSpeech.speak("The game did not start. Returning to the hangar.");
+				} else
+					Common.onlineMenuNotifier.WaitOne();
+			} else if (!expectAdmission)
+				Common.onlineMenuNotifier.WaitOne();
+			Interlocked.Exchange(ref awaitingAdmission, 0);
 		}
 
 		/// <summary>

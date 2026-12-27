@@ -105,10 +105,10 @@ namespace TDV
 			set { m_playerName = value; }
 		}
 
-		public static bool isReadingDestroyed;
+		public static volatile bool isReadingDestroyed;
 
-		private static bool requestedReadStop;
-		private static string dName;
+		private static readonly object announcementGuard = new object();
+		private static volatile string pendingDestruction;
 		private static List<Projector> terminatedArray;
 		private static List<Aircraft> rankArray;
 		private static float nextX;
@@ -416,9 +416,7 @@ namespace TDV
 
 					if (Options.mode == Options.Modes.mission || v.cause != Cause.destroyedByWeapon)
 						break;
-					dName = v.name;
-					Thread dThread = new Thread(readDestroyed);
-					dThread.Start();
+					announceDestruction(v.name);
 					break;
 			} //switch
 
@@ -642,8 +640,8 @@ namespace TDV
 		public static void clearData(bool unloadMusic)
 		{
 			DXInput.unloadEffect2(false); //stop effects that should not be stopped in game.
-			clearServerData();
 			terminateAllProjectors(true);
+			clearServerData();
 			Options.demoExpired = false;
 			if (unloadMusic && !Common.failedConnect)
 			{ //Don't fade music if failed connect since main menu music still playing
@@ -1119,48 +1117,56 @@ namespace TDV
 			}
 		}
 
-		private static void readDestroyed()
+		// One worker owns both clips. A newer kill replaces the pending announcement.
+		private static void announceDestruction(string name)
 		{
-			if (Options.mode == Options.Modes.training)
+			if (Options.mode == Options.Modes.training || Options.isPlayingOnline || Options.requestedShutdown)
 				return;
-			if (!Options.isPlayingOnline)
-			{
+			lock (announcementGuard) {
+				pendingDestruction = name;
 				if (isReadingDestroyed)
-				{
-					requestedReadStop = true;
-					while (isReadingDestroyed)
-						Thread.Sleep(5);
-				}
+					return;
 				isReadingDestroyed = true;
-				ExtendedAudioBuffer n = DSound.LoadSound(DSound.NSoundPath + "\\o" + dName + ".wav");
-				DSound.PlaySound(n, true, false);
-				while (DSound.isPlaying(n))
-				{
-					if (requestedReadStop)
-						break;
-					Thread.Sleep(5);
-				}
-				DSound.unloadSound(ref n);
-
-				if (!requestedReadStop)
-				{
-					n = DSound.LoadSound(DSound.NSoundPath + "\\d"
-					 + Common.getRandom(1, 4) + ".wav");
-					DSound.PlaySound(n, true, false);
-					while (DSound.isPlaying(n))
-					{
-						if (requestedReadStop)
-							break;
-						Thread.Sleep(5);
-					}
-					DSound.unloadSound(ref n);
-				} //if ! readstop
-			} // if !online
-			//Every call to this method is guaranteed to come across this block of code.
-			requestedReadStop = false;
-			isReadingDestroyed = false;
+				new Thread(readDestroyed).Start();
+			}
 		}
 
+		private static void readDestroyed()
+		{
+			while (true) {
+				string name;
+				lock (announcementGuard) {
+					name = pendingDestruction;
+					pendingDestruction = null;
+					if (name == null || Options.requestedShutdown) {
+						isReadingDestroyed = false;
+						return;
+					}
+				}
+				try {
+					if (playDestructionClip("o" + name))
+						playDestructionClip("d" + Common.getRandom(1, 4));
+				} catch (Exception e) {
+					System.Diagnostics.Trace.TraceWarning("Destruction announcement failed: " + e.Message);
+				}
+			}
+		}
+
+		private static bool playDestructionClip(string name)
+		{
+			ExtendedAudioBuffer sound = DSound.LoadSound(DSound.NSoundPath + "\\" + name + ".wav");
+			try {
+				DSound.PlaySound(sound, true, false);
+				var wait = System.Diagnostics.Stopwatch.StartNew();
+				while (DSound.isPlaying(sound)) {
+					if (pendingDestruction != null || Options.requestedShutdown || wait.ElapsedMilliseconds >= 15000)
+						return false;
+					Thread.Sleep(5);
+				}
+				return pendingDestruction == null && !Options.requestedShutdown;
+			}
+			finally { DSound.unloadSound(ref sound); }
+		}
 
 		//Returns the index at which new holder was added
 		public static int registerHolder()
@@ -1309,16 +1315,17 @@ namespace TDV
 		/// </summary>
 		public static void startSpectatorMode()
 		{
-			spectatorThread = new Thread(startSpectatorModeThread);
+			Holder game = holderAt(0);
+			spectatorThread = new Thread(() => startSpectatorModeThread(game));
 			spectatorThread.Start();
 		}
-		private static void startSpectatorModeThread()
+		private static void startSpectatorModeThread(Holder game)
 		{
 			bool endSpectatorMode = false;
 			bool dirtyTrack = true; //Pick random player to spectate when first entering mode.
 			if (length == 0)
 				SapiSpeech.speak("There are no players currently in the game. You can wait for players or press ESCAPE to exit.", SapiSpeech.SpeakFlag.interruptable);
-			while (!endSpectatorMode)
+			while (!endSpectatorMode && !game.stopped && !Options.serverEndedGame && !Options.requestedShutdown)
 			{
 				if (length > 0 //in case spectator has entered game with 0 players, IE: empty FFA
 					&& (DXInput.isFirstPress(Key.L) || dirtyTrack))
@@ -1353,7 +1360,7 @@ namespace TDV
 				Common.executeExtraCommands(Common.getServerItems());
 				Thread.Sleep(50);
 			} //while !endSpectatorMode
-			if (Options.requestedShutdown)
+			if (Options.requestedShutdown || Options.serverEndedGame || game != holderAt(0))
 				return;
 			Options.abortGame = true; //force local game to end and send disconnectMe command to server (see Common.repop)
 			endGame();
@@ -1427,26 +1434,29 @@ namespace TDV
 
 		public static void waitForPlayers()
 		{
-			playersThread = new Thread(waitForPlayersThread);
+			Holder game = holderAt(0);
+			playersThread = new Thread(() => waitForPlayersThread(game));
 			playersThread.Start();
 		}
 
-		private static void waitForPlayersThread()
+		private static void waitForPlayersThread(Holder game)
 		{
 			if (Client.gameHost)
 			{
 				DSound.playAndWait(DSound.NSoundPath + "\\j.wav");
-				while (DXInput.isKeyHeldDown(Key.Return))
+				while (!game.stopped && !Options.requestedShutdown && DXInput.isKeyHeldDown(Key.Return))
 					Thread.Sleep(5);
 			}
 
 			while (!Client.hostStartedGame)
 			{
-				if (isGameFinished()) //host pressed escape and ended game.
-					break;
+				if (game.stopped || game != holderAt(0) || isGameFinished())
+					return;
 				Thread.Sleep(50);
 			} //while
 
+			if (game.stopped || game != holderAt(0) || isGameFinished())
+				return;
 			giveSignal();
 			if (Options.entryMode == 1)
 			{

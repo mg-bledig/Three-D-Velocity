@@ -4711,8 +4711,11 @@ weapon.firingRange);
 					return;
 				if (resp.ReadByte() == (byte)1)
 					Client.hostStartedGame = true;
-				else
+				else {
+					Client.sendCommand(CSCommon.cmd_deleteFromGame);
+					Client.returnToHangar();
 					DSound.playAndWait(DSound.NSoundPath + "\\cn.wav");
+				}
 			} //if pressed ENTER
 		}
 
