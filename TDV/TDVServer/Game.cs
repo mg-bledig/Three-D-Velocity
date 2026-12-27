@@ -225,12 +225,7 @@ namespace TDVServer
 					lock (lockObject) {
 						modifiedClientList = false;
 						foreach (String s in clientList.Keys) {
-							if (!CSCommon.isLiveConnection(clientList[s].client)) {
-								String name = clientList[s].name;
-								removeFromGame(s, false, DisconnectMethod.midGame);
-								sendMessage(name + " has been unexpectedly disconnected.", null);
-							} else
-								performCMDRCV(s, clientList[s].client);
+							performCMDRCV(s, clientList[s].client);
 							//In case player wanted to be disconnected
 							if (modifiedClientList)
 								break;
@@ -276,9 +271,17 @@ namespace TDVServer
 		/// <param name="client">The player's TcpClient object</param>
 		private void performCMDRCV(String tag, TcpClient client)
 		{
-			if (!CSCommon.isLiveConnection(client))
+			MemoryStream stream;
+			try {
+				stream = CSCommon.getData(client);
+			}
+			catch (Exception e) when (e is IOException || e is SocketException) {
+				string name = clientList[tag].name;
+				client.Close();
+				removeFromGame(tag, false, DisconnectMethod.midGame);
+				sendMessage(name + " has been unexpectedly disconnected.", null);
 				return;
-			MemoryStream stream = CSCommon.getData(client);
+			}
 			if (stream == null)
 				return;
 

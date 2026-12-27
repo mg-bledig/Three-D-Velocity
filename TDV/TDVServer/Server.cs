@@ -479,7 +479,8 @@ namespace TDVServer
 					error = true;
 					return;
 				}
-				catch (System.Net.Sockets.SocketException e) {
+				catch (Exception e) when (e is IOException || e is SocketException) {
+					error = true;
 					output(LoggingLevels.error, e.Message + " Closing connection.");
 					return;
 				} //try/catch
@@ -576,7 +577,7 @@ namespace TDVServer
 							if (prepareForReboot())
 								crash = true;
 							foreach (Player p in clientList.Values) {
-								if (!CSCommon.isLiveConnection(p.client) || crash)
+								if (crash)
 									removeFromServer(p.tag);
 								else
 									performCMDRCV(p.client, p.tag);
@@ -612,9 +613,14 @@ namespace TDVServer
 		/// <param name="tag">The server tag of the client.</param>
 		private static void performCMDRCV(TcpClient client, String tag)
 		{
-			if (!CSCommon.isLiveConnection(client))
+			MemoryStream stream;
+			try {
+				stream = CSCommon.getData(client);
+			}
+			catch (Exception e) when (e is IOException || e is SocketException) {
+				removeFromServer(tag);
 				return;
-			MemoryStream stream = CSCommon.getData(client);
+			}
 			/*
 			if (clientList[tag].firstTick && DateTime.Now.Subtract(clientList[tag].logOnTime).Seconds >= 10) {
 				sendMessageOfTheDay(tag);
@@ -830,10 +836,7 @@ namespace TDVServer
 				return;
 			String name = p.name;
 			TcpClient c = p.client;
-			if (c.Connected) {
-				c.GetStream().Close();
-				c.Close();
-			}
+			c.Close();
 			leaveRoom(tag, false);
 			clientList.Remove(tag);
 			sendChatMessage(null, name + " has left the server.", MessageType.leaveRoom, true);

@@ -797,6 +797,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 
 						case 1: //Join an open game	
 							BinaryReader gResp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_requestGameList));
+							if (gResp == null)
+								return;
 							int listLength = gResp.ReadInt16();
 							if (listLength == 0) {
 								SapiSpeech.playOrSpeakMenu(DSound.NSoundPath + "\\ng.wav", "No games available");
@@ -834,6 +836,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 							} else // no team death
 								   // The server will return true if the player has been added to the game.
 								resp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_joinGame, (byte)2, gamesList[option].getId(), entryMode));
+							if (resp == null)
+								return;
 							if (resp.ReadBoolean())
 								Interaction.inOnlineGame = true;
 							break;
@@ -875,6 +879,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 										String[] vA2 = null;
 										String vPrompt = null;
 										using (BinaryReader viewAddOns = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_viewAddOns))) {
+											if (viewAddOns == null)
+												return;
 											vA = new ViewAddOnArgs[viewAddOns.ReadInt16()];
 											if (vA.Length == 0)
 												break;
@@ -889,6 +895,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 										if (vO == -1)
 											break;
 										using (BinaryReader vResp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_buyAddOn, vA[vO].getId()))) {
+											if (vResp == null)
+												return;
 											if (!vResp.ReadBoolean())
 												SapiSpeech.speak(vResp.ReadString(), SapiSpeech.SpeakFlag.noInterrupt);
 										} //using
@@ -899,6 +907,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 										String[] vMA2 = null;
 										short myAddonsLength = 0;
 										using (BinaryReader vMReader = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_viewMyAddOns))) {
+											if (vMReader == null)
+												return;
 											myAddonsLength = vMReader.ReadInt16();
 											if (myAddonsLength == 0)
 												break;
@@ -938,6 +948,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 							break;
 						case 4: //stats
 							using (BinaryReader statReader = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_getStats))) {
+								if (statReader == null)
+									return;
 								if (!statReader.ReadBoolean())
 									SapiSpeech.speak("No stats available.", SapiSpeech.SpeakFlag.noInterrupt);
 								else {
@@ -1481,6 +1493,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			ChatRoomArgs[] args = null;
 			String[] rooms = null;
 			using (BinaryReader r = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_viewChatRooms))) {
+				if (r == null)
+					return;
 				short numberOfRooms = r.ReadInt16();
 				if (numberOfRooms == 0)
 					return;
@@ -1506,6 +1520,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			} else
 				resp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_joinChatRoom, args[choice].id));
 			using (resp) {
+				if (resp == null)
+					return;
 				bool entered = resp.ReadBoolean();
 				if (entered) {
 					int count = resp.ReadInt16();

@@ -136,7 +136,6 @@ namespace TDV
 		{
 			bool success = false;
 			data.Position = 0;
-			NetworkStream stream = client.GetStream();
 			// We need to make room for the data, + how ever many bytes are required to store the size of the payload.
 			byte[] buffer = new byte[data.Length + sizeof(uint)];
 			data.Read(buffer, sizeof(uint), (int)data.Length);
@@ -144,6 +143,7 @@ namespace TDV
 			for (int i = 0; i < sizeof(uint); i++)
 				buffer[i] = size[i];
 			try {
+				NetworkStream stream = client.GetStream();
 #if SERVER
 				stream.BeginWrite(buffer, 0, buffer.Length, new AsyncCallback(writeEnded), stream);
 #else
@@ -200,31 +200,29 @@ namespace TDV
 			}
 		}
 
-		/* Reads the data from client,
-		 * and returns it as a String[].
-		 * Each position in the array is a separate command, sent separately.
-		 * This way, we can have mutliple commands to execute on one call.
-		 * Callers should crawl through the array to account for all commands.
-		 * This method WILL NOT return empty commands. They will be ignored.
-		 * */
+		// An idle connection has no message yet. EOF, including inside a frame,
+		// must be reported separately so callers can remove the disconnected peer.
 		public static MemoryStream getData(TcpClient client, int ms, bool wait, bool ssl)
 		{
+			if (!client.Connected)
+				throw new EndOfStreamException("Connection closed.");
 			NetworkStream stream = client.GetStream();
-			int msWaited = 0;
-			MemoryStream s = null;
+			var elapsed = wait && ms != -1 ? System.Diagnostics.Stopwatch.StartNew() : null;
+			while (!stream.DataAvailable) {
+				if (!isLiveConnection(client))
+					throw new EndOfStreamException("Connection closed between messages.");
+				if (!wait)
+					return null;
+				if (elapsed != null && elapsed.ElapsedMilliseconds >= ms)
+					throw new TimeoutException("Timed out waiting for data.");
+				Thread.Sleep(5);
+			}
+
+			// Once a frame starts, a timeout must not leave the next read mid-frame.
+			int previousTimeout = stream.ReadTimeout;
 			SslStream secureStream = null;
-
-			if (wait && !stream.DataAvailable) {
-				while (!stream.DataAvailable) {
-					Thread.Sleep(5);
-					msWaited += 5;
-					if (ms != -1 && msWaited > ms)
-						throw new TimeoutException("Timeout occured while waiting for data in getData("
-						+ ms + ")");
-				} //while
-			} //if we want to wait for data
-
-			if (stream.DataAvailable) {
+			try {
+				stream.ReadTimeout = (int)Math.Min(int.MaxValue, Math.Max(1L, secondsTimeout * 1000L));
 				if (ssl) {
 					secureStream = new SslStream(stream, true);
 
@@ -242,49 +240,28 @@ namespace TDV
 					}
 				} //if ssl
 
-				byte[] sizeBuffer = new byte[4];
-				int sizeSize = 0; //how many bytes of the first int we read
-				do {
-					sizeSize += (ssl) ? secureStream.Read(sizeBuffer, sizeSize, sizeBuffer.Length - sizeSize) : stream.Read(sizeBuffer, sizeSize, sizeBuffer.Length - sizeSize);
-				} while (sizeSize < 4);
+				Stream input = (Stream)secureStream ?? stream;
+				byte[] sizeBuffer = new byte[sizeof(uint)];
+				readExactly(input, sizeBuffer);
+				byte[] buffer = new byte[BitConverter.ToUInt32(sizeBuffer, 0)];
+				readExactly(input, buffer);
+				return new MemoryStream(buffer);
+			}
+			finally {
+				secureStream?.Dispose();
+				stream.ReadTimeout = previousTimeout;
+			}
+		}
 
-
-				int size = 0; //How many bytes we read.
-				int totalSize = 0; //Total bytes read from the stream
-				uint sizeToRead = BitConverter.ToUInt32(sizeBuffer, 0); //How many bytes ultimately make up this packet?
-
-				byte[] buffer = new byte[sizeToRead];
-				do {
-					if (!ssl && !stream.DataAvailable) {
-						DateTime startTime = DateTime.Now;
-						do {
-							Thread.Sleep(0);
-							if (DateTime.Now.Subtract(startTime).TotalSeconds > secondsTimeout) {
-#if SERVER
-								Server.output(LoggingLevels.debug, "Waited " + secondsTimeout + " seconds. No payload arrived. Returning null.");
-#else
-				System.Diagnostics.Trace.WriteLine("Waited " + secondsTimeout + " seconds. No payload arrived. Returning null.");
-#endif
-								return null;
-							}
-						} while (!stream.DataAvailable);
-					}
-					if (ssl)
-						size = secureStream.Read(buffer, 0, buffer.Length - totalSize);
-					else
-						size = stream.Read(buffer, 0, buffer.Length - totalSize);
-					totalSize += size;
-					if (s == null)
-						s = new MemoryStream();
-					s.Write(buffer,
-					0, size); //don't get 0 bytes at end
-				} while (totalSize < sizeToRead);
-			} //if data available
-
-			if (s == null)
-				return null;
-			s.Position = 0;
-			return s;
+		private static void readExactly(Stream input, byte[] buffer)
+		{
+			int offset = 0;
+			while (offset < buffer.Length) {
+				int count = input.Read(buffer, offset, buffer.Length - offset);
+				if (count == 0)
+					throw new EndOfStreamException("Connection closed during a message.");
+				offset += count;
+			}
 		}
 
 		public static MemoryStream getData(TcpClient client, int ms, bool wait)

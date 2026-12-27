@@ -4709,6 +4709,8 @@ weapon.firingRange);
 			BinaryReader resp = null;
 			if (Client.gameHost && DXInput.isFirstPress(Key.Return)) {
 				resp = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_requestStartGame));
+				if (resp == null)
+					return;
 				if (resp.ReadByte() == (byte)1)
 					Client.hostStartedGame = true;
 				else

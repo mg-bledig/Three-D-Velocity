@@ -152,6 +152,7 @@ namespace TDV
 		private static ExtendedAudioBuffer chatSound, chatEnterSound, chatLeaveSound, privateMessageSound, serverMessageSound;
 		private static byte[] responseStream;
 		private static AutoResetEvent waitingForResponse;
+		private static ManualResetEvent disconnected;
 		private static LoginMessages m_messages;
 		private static AddOnArgs[] addOns;
 		private static bool m_hostStartedGame;
@@ -181,7 +182,7 @@ namespace TDV
 		private static StreamWriter theFile;
 		private static bool log = false;
 		private static bool isConnected, error;
-		private static bool live;
+		private static volatile bool live;
 		private static TcpClient client;
 		private static String m_serverTag;
 		private static Thread processThread;
@@ -217,6 +218,7 @@ namespace TDV
 			serverMessageSound = DSound.LoadSound(DSound.SoundPath + "\\chat5.wav");
 			senders = new Dictionary<string, ClientRecord>();
 			waitingForResponse = new AutoResetEvent(false);
+			disconnected = new ManualResetEvent(false);
 			isConnected = false; error = false;
 			live = false;
 			client = new TcpClient();
@@ -289,7 +291,7 @@ namespace TDV
 					return false;
 				}
 			}
-			catch (IOException)
+			catch (Exception e) when (e is IOException || e is SocketException)
 			{
 				error = true;
 			}
@@ -297,8 +299,10 @@ namespace TDV
 			{
 				error = true;
 			}
-			if (error)
+			if (error) {
+				client.Close();
 				return false;
+			}
 
 			if (log)
 				theFile = new StreamWriter(Addendums.File.appPath + "\\server_output.log");
@@ -367,17 +371,20 @@ namespace TDV
 			{
 				while (live)
 				{
-					if (!CSCommon.isLiveConnection(client))
-					{
-						live = false;
-						SapiSpeech.speak("Error: Server crash.", SapiSpeech.SpeakFlag.noInterrupt);
-						Common.exitMenus = true;
-						Common.repop();
+					MemoryStream stream;
+					try {
+						stream = CSCommon.getData(client);
+					}
+					catch (Exception e) when (e is IOException || e is SocketException) {
+						if (live) {
+							live = false;
+							Common.exitMenus = true;
+							disconnected.Set();
+							Common.repop();
+							SapiSpeech.speak("Lost connection to the server.");
+						}
 						return;
 					}
-					MemoryStream stream = null;
-					//Bytes have to be explicitly copied into new stream since cmds is closed to save memory later on, so we'll lose rcvPauseData.
-					stream = CSCommon.getData(client);
 					BinaryReader cmds = null;
 					if (stream != null)
 						cmds = new BinaryReader(stream);
@@ -545,6 +552,8 @@ namespace TDV
 			} //catch
 			finally
 			{
+				live = false;
+				disconnected.Set();
 				releaseConnection();
 			}
 		}
@@ -696,12 +705,8 @@ namespace TDV
 
 		private static void releaseConnection()
 		{
-			if (client.Connected)
-			{
-				client.GetStream().Close();
-				client.Close();
-				client = null;
-			}
+			client.Close();
+			client = null;
 			DSound.unloadSound(ref chatEnterSound);
 			DSound.unloadSound(ref chatLeaveSound);
 			DSound.unloadSound(ref privateMessageSound);
@@ -719,15 +724,16 @@ namespace TDV
 		/// This method will send the command to the server and wait for a response. It will also stop the monitoring thread from consuming the response.
 		/// </summary>
 		/// <param name="cmd">The command stream to send</param>
-		/// <returns>The response from the server</returns>
+		/// <returns>The response, or null if disconnected.</returns>
 		public static BinaryReader getResponse(MemoryStream cmd)
 		{
-			CSCommon.sendData(client, cmd);
-			waitingForResponse.WaitOne();
-			MemoryStream stream = new MemoryStream(responseStream);
-			stream.Position = 0;
-			BinaryReader reader = new BinaryReader(stream);
-			return reader;
+			TcpClient connection = client;
+			WaitHandle[] signals = { waitingForResponse, disconnected };
+			if (!live || connection == null)
+				return null;
+			if (!CSCommon.sendData(connection, cmd) || WaitHandle.WaitAny(signals) != 0)
+				return null;
+			return new BinaryReader(new MemoryStream(responseStream));
 		}
 
 		/// <summary>
@@ -736,7 +742,7 @@ namespace TDV
 		/// This method will send the specified string to the server and wait for a response. It will also stop the monitoring thread from consuming the response.
 		/// </summary>
 		/// <param name="cmd">The command string to send</param>
-		/// <returns>The response from the server</returns>
+		/// <returns>The response, or null if disconnected.</returns>
 		public static BinaryReader getResponse(String cmd)
 		{
 			return getResponse(new MemoryStream(Encoding.ASCII.GetBytes(cmd)));
@@ -891,6 +897,8 @@ namespace TDV
 			String[] names = null;
 			using (BinaryReader r = getResponse(CSCommon.buildCMDString(CSCommon.cmd_whois)))
 			{
+				if (r == null)
+					return;
 				ids = new String[r.ReadInt16()];
 				System.Diagnostics.Trace.WriteLine("Doing whois");
 				System.Diagnostics.Trace.WriteLine(ids.Length);
@@ -918,6 +926,8 @@ namespace TDV
 			bool isAdmin = false;
 			using (BinaryReader r = Client.getResponse(CSCommon.buildCMDString(CSCommon.cmd_requestAdmin)))
 			{
+				if (r == null)
+					return;
 				isAdmin = r.ReadBoolean();
 			}
 			if (!isAdmin)
