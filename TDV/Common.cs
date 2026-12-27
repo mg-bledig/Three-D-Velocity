@@ -138,7 +138,7 @@ namespace TDV
 		public static AutoResetEvent musicNotifier, menuNotifier, onlineMenuNotifier;
 		public static bool firstTimeLoad = true;
 		public static GUI mainGUI;
-		private static bool m_exitMenus;
+		private static volatile bool m_exitMenus;
 
 		public static bool exitMenus
 		{
@@ -602,8 +602,10 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		{
 			// The menu thread and FormClosing may request shutdown together.
 			Options.requestedShutdown = true;
-			if (Interlocked.Exchange(ref shutdownStarted, 1) == 0)
+			if (Interlocked.Exchange(ref shutdownStarted, 1) == 0) {
+				Client.closeConnection();
 				new Thread(shutdownThread).Start();
+			}
 		}
 
 		private static void shutdownThread()

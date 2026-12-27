@@ -150,9 +150,30 @@ namespace TDV
 		private static List<String> chatMessages;
 
 		private static ExtendedAudioBuffer chatSound, chatEnterSound, chatLeaveSound, privateMessageSound, serverMessageSound;
-		private static byte[] responseStream;
-		private static AutoResetEvent waitingForResponse;
-		private static ManualResetEvent disconnected;
+		// Replies carry no request ID. Only one command can await a reply per connection.
+		private sealed class Session
+		{
+			internal readonly TcpClient socket;
+			internal readonly object requests = new object();
+			internal bool awaitingReply;
+			internal byte[] reply;
+			internal string failure;
+
+			internal Session(TcpClient socket) { this.socket = socket; }
+		}
+
+		private static volatile Session active;
+		private static readonly int responseTimeoutMs = readResponseTimeout();
+
+		private static int readResponseTimeout()
+		{
+			int seconds;
+			if (int.TryParse(Environment.GetEnvironmentVariable("TDV_RESPONSE_TIMEOUT"), out seconds)
+				&& seconds > 0 && seconds <= int.MaxValue / 1000)
+				return seconds * 1000;
+			return 20000;
+		}
+
 		private static LoginMessages m_messages;
 		private static AddOnArgs[] addOns;
 		private static bool m_hostStartedGame;
@@ -182,7 +203,6 @@ namespace TDV
 		private static StreamWriter theFile;
 		private static bool log = false;
 		private static bool isConnected, error;
-		private static volatile bool live;
 		private static TcpClient client;
 		private static String m_serverTag;
 		private static Thread processThread;
@@ -190,7 +210,7 @@ namespace TDV
 		public static object dataLocker, chatLocker;
 		public static bool closed
 		{
-			get { return !live; }
+			get { return active == null; }
 		}
 		public static long next { get { return m_next; } set { m_next = value; } }
 		public static string serverTag
@@ -201,7 +221,10 @@ namespace TDV
 
 		public static bool connect(String host, String callSign, int port)
 		{
-				  ports = new int[]{4444, 4445, 4567, 6969, 32000 };
+			// The previous receiver owns the shared chat sounds until its finally block exits.
+			if (Options.requestedShutdown || !closed || (processThread != null && !processThread.Join(1000)))
+				return false;
+			ports = new int[]{4444, 4445, 4567, 6969, 32000 };
 			if (dataLocker == null)
 				dataLocker = new object();
 			if (chatLocker == null)
@@ -217,10 +240,7 @@ namespace TDV
 			privateMessageSound = DSound.LoadSound(DSound.SoundPath + "\\chat4.wav");
 			serverMessageSound = DSound.LoadSound(DSound.SoundPath + "\\chat5.wav");
 			senders = new Dictionary<string, ClientRecord>();
-			waitingForResponse = new AutoResetEvent(false);
-			disconnected = new ManualResetEvent(false);
 			isConnected = false; error = false;
-			live = false;
 			client = new TcpClient();
 			int i = (port != 0) ? Array.IndexOf(ports, port) : 0;
 			int time = 0;
@@ -306,10 +326,21 @@ namespace TDV
 
 			if (log)
 				theFile = new StreamWriter(Addendums.File.appPath + "\\server_output.log");
-			live = true;
-			processThread = new Thread(processRCV);
-			processThread.Start();
+			startReceiver(client);
 			return true;
+		}
+
+		private static void startReceiver(TcpClient connection)
+		{
+			connection.SendTimeout = responseTimeoutMs;
+			Common.onlineMenuNotifier.Reset();
+			Common.exitMenus = false;
+			var session = new Session(connection);
+			active = session;
+			processThread = new Thread(() => processRCV(session));
+			processThread.Start();
+			if (Options.requestedShutdown)
+				closeConnection();
 		}
 
 		private static void connectedEvent(IAsyncResult result)
@@ -365,24 +396,18 @@ namespace TDV
 			sendData(CSCommon.buildCMDString(command, args));
 		}
 
-		private static void processRCV()
+		private static void processRCV(Session session)
 		{
 			try
 			{
-				while (live)
+				while (active == session)
 				{
 					MemoryStream stream;
 					try {
-						stream = CSCommon.getData(client);
+						stream = CSCommon.getData(session.socket);
 					}
-					catch (Exception e) when (e is IOException || e is SocketException) {
-						if (live) {
-							live = false;
-							Common.exitMenus = true;
-							disconnected.Set();
-							Common.repop();
-							SapiSpeech.speak("Lost connection to the server.");
-						}
+					catch (Exception e) when (active != session || e is IOException || e is SocketException || e is ObjectDisposedException) {
+						endSession(session, "Lost connection to the server.");
 						return;
 					}
 					BinaryReader cmds = null;
@@ -392,7 +417,7 @@ namespace TDV
 					{
 						sbyte t;
 						long start = 0; //start position of current packet
-						while (cmds.BaseStream.Length > cmds.BaseStream.Position)
+						while (active == session && cmds.BaseStream.Length > cmds.BaseStream.Position)
 						{
 							start = cmds.BaseStream.Position;
 							System.Diagnostics.Trace.WriteLine(String.Format("S: {0}, L: {1}", start, cmds.BaseStream.Length));
@@ -413,9 +438,15 @@ namespace TDV
 
 									case CSCommon.cmd_resp:
 										int respLength = cmds.ReadInt32();
-										responseStream = new byte[respLength];
-										cmds.BaseStream.Read(responseStream, 0, respLength);
-										waitingForResponse.Set();
+										byte[] response = cmds.ReadBytes(respLength);
+										if (response.Length != respLength)
+											throw new EndOfStreamException("Incomplete response.");
+										lock (session) {
+											if (active == session && session.awaitingReply && session.reply == null) {
+												session.reply = response;
+												Monitor.Pulse(session);
+											}
+										}
 										break;
 
 									case CSCommon.cmd_notifyDemo:
@@ -544,17 +575,21 @@ namespace TDV
 						cmds.Close();
 					} //if got data
 					Thread.Sleep(50);
-				} //while live connection
+				}
+			}
+			catch (EndOfStreamException) {
+				endSession(session, "Lost connection to the server.");
 			}
 			catch (Exception e)
 			{
 				Common.handleError(e);
-			} //catch
+			}
 			finally
 			{
-				live = false;
-				disconnected.Set();
+				endSession(session, null);
 				releaseConnection();
+				if (session.failure != null && !Options.requestedShutdown)
+					SapiSpeech.speak(session.failure);
 			}
 		}
 
@@ -700,12 +735,31 @@ namespace TDV
 
 		public static void closeConnection()
 		{
-			live = false;
+			Session session = active;
+			if (session != null)
+				endSession(session, null);
+		}
+
+		private static void endSession(Session session, string reason)
+		{
+			lock (session) {
+				if (active != session)
+					return;
+				session.failure = reason;
+				active = null;
+				Monitor.PulseAll(session);
+			}
+			// Close the socket now. Shutdown alone can leave a synchronous Windows
+			// read blocked on a partial frame until its separate receive timeout.
+			session.socket.Close();
+			if (reason != null && !Options.requestedShutdown) {
+				Common.exitMenus = true;
+				Common.repop();
+			}
 		}
 
 		private static void releaseConnection()
 		{
-			client.Close();
 			client = null;
 			DSound.unloadSound(ref chatEnterSound);
 			DSound.unloadSound(ref chatLeaveSound);
@@ -716,24 +770,49 @@ namespace TDV
 			chatPointer = 0;
 			if (log)
 				theFile.Close();
-			Common.mainGUI.leaveChat();
+			if (!Options.requestedShutdown)
+				Common.mainGUI?.leaveChat();
 		}
 		/// <summary>
 		/// Use this method for calls that require immediate responses from the server, such as an
 		/// acknowledgement of success or another condition.
-		/// This method will send the command to the server and wait for a response. It will also stop the monitoring thread from consuming the response.
+		/// The receive thread delivers the reply to the waiting caller.
 		/// </summary>
 		/// <param name="cmd">The command stream to send</param>
-		/// <returns>The response, or null if disconnected.</returns>
+		/// <returns>The response, or null if the session ended or timed out.</returns>
 		public static BinaryReader getResponse(MemoryStream cmd)
 		{
-			TcpClient connection = client;
-			WaitHandle[] signals = { waitingForResponse, disconnected };
-			if (!live || connection == null)
+			Session session = active;
+			if (session == null)
 				return null;
-			if (!CSCommon.sendData(connection, cmd) || WaitHandle.WaitAny(signals) != 0)
+
+			// The receiver and shutdown never take the request serialization lock.
+			lock (session.requests) {
+				lock (session) {
+					if (active != session || Options.requestedShutdown)
+						return null;
+					session.reply = null;
+					session.awaitingReply = true;
+				}
+				var elapsed = System.Diagnostics.Stopwatch.StartNew();
+				if (!CSCommon.sendData(session.socket, cmd)) {
+					endSession(session, "Lost connection to the server.");
+					return null;
+				}
+				lock (session) {
+					int remaining = (int)Math.Max(0L, responseTimeoutMs - elapsed.ElapsedMilliseconds);
+					if (active == session && session.reply == null && remaining > 0)
+						Monitor.Wait(session, remaining);
+					session.awaitingReply = false;
+					if (active != session || Options.requestedShutdown)
+						return null;
+					if (session.reply != null)
+						return new BinaryReader(new MemoryStream(session.reply));
+				}
+				// A late reply could otherwise satisfy the next request on this socket.
+				endSession(session, "The server didn't respond. Returning to the main menu.");
 				return null;
-			return new BinaryReader(new MemoryStream(responseStream));
+			}
 		}
 
 		/// <summary>

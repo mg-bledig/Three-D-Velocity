@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- If a server leaves a request unanswered for 20 seconds, the client announces the timeout and returns to the main menu. Idle connections stay open.
 - Closing the game during a pause, menu, status prompt or text entry no longer requires another key press or a return to the game window.
 - Switching spectator views now moves audio focus without retiring either aircraft. AI crash sounds no longer freeze other aircraft or delay shutdown.
 
