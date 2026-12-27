@@ -1157,11 +1157,11 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				using (var w = new BinaryWriter(stream)) {
 					w.Write(float.Parse(applicationVersion, CultureInfo.InvariantCulture.NumberFormat));
 					Mission.save(w);
-					w.Write(Interaction.length);
-					//Only save objects; don't save projectiles,
-					//since each object will save its own projectiles.
-					foreach (String s in Interaction.getAllNonWeaponIDs())
-						Interaction.objectAt(s).save(w);
+					// Each object saves its own projectiles. Use one snapshot for the count and records.
+					var objects = Interaction.getNonWeaponSnapshot();
+					w.Write(objects.Length);
+					foreach (var entry in objects)
+						entry.Value.save(w);
 					w.Flush();
 					stream.Flush(true);
 				}

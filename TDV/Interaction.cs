@@ -12,6 +12,7 @@ using SharpDX.DirectInput;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -82,7 +83,9 @@ namespace TDV
 			get { return m_inOnlineGame; }
 			set { m_inOnlineGame = value; }
 		}
-		public static Dictionary<String, Projector> theArray;
+		// Holder threads may already own a holder lock. Only access table membership
+		// and its count here; run object code and user interaction after releasing it.
+		private static readonly Dictionary<string, Projector> theArray = new Dictionary<string, Projector>();
 		public static int bColor, gColor, yColor, rColor;
 		private static int m_objectCount;
 		private static String currentTrack;
@@ -92,7 +95,7 @@ namespace TDV
 
 		public static ArrayList holderArray;
 
-		private static Object lockObject = new Object();
+		private static readonly object arrayLock = new object();
 		private static List<Projector> deadArray;
 		//Represents user-friendly name of player in an online game.
 		private static string m_playerName;
@@ -134,54 +137,51 @@ namespace TDV
 						+ "with object name " + theArray[id].name + ".");
 				theArray.Add(id, p);
 				if (!(p is WeaponBase))
-					Interlocked.Increment(ref m_objectCount);
+					m_objectCount++;
 				return id;
 			}
 		}
 		public static String addToObjectTable(Projector p)
 		{
-			return addToObjectTable(getID(), p);
+			while (true)
+			{
+				string id = getID();
+				lock (theArray)
+				{
+					if (!theArray.ContainsKey(id))
+						return addToObjectTable(id, p);
+				}
+			}
 		}
 		public static void removeFromObjectTable(String id)
 		{
+			Projector p;
 			lock (theArray)
 			{
-				Projector p = objectAt(id);
-				if (p == null)
+				if (!theArray.TryGetValue(id, out p))
 					return;
 				theArray.Remove(id);
-				System.Diagnostics.Trace.WriteLineIf(p is WeaponBase, p.id + " removed.");
 				if (!(p is WeaponBase))
-					Interlocked.Decrement(ref m_objectCount);
+					m_objectCount--;
 			}
+			System.Diagnostics.Trace.WriteLineIf(p is WeaponBase, p.id + " removed.");
 		}
 
 		public static void addToArray(ref Projector[] suppliedArray, ref Projector ac)
 		{
-			Monitor.Enter(theArray);
-			if ((suppliedArray == null))
+			lock (arrayLock)
 			{
-				suppliedArray = new Projector[1];
+				if (suppliedArray == null)
+					suppliedArray = new Projector[1];
+				if (suppliedArray.Length != 1 || suppliedArray[0] != null)
+					Array.Resize(ref suppliedArray, suppliedArray.Length + 1);
+				suppliedArray[suppliedArray.Length - 1] = ac;
 			}
-			if ((suppliedArray.GetUpperBound(0) == 0))
-			{
-				if ((suppliedArray[0] == null))
-				{
-					suppliedArray[0] = ac;
-					Monitor.Exit(theArray);
-					return;
-				}
-			}
-
-			Array.Resize(ref suppliedArray, suppliedArray.Length + 1);
-			////add one more slot
-			suppliedArray[suppliedArray.GetUpperBound(0)] = ac;
-			Monitor.Exit(theArray);
 		}
 
 		public static int length
 		{
-			get { return m_objectCount; }
+			get { lock (theArray) return m_objectCount; }
 		}
 
 		public static int maxIndex
@@ -191,65 +191,57 @@ namespace TDV
 
 		public static List<Projector> getOtherObjects(Projector exclude)
 		{
-			lock (theArray)
+			List<Projector> objects = null;
+			foreach (Projector p in getObjectsSnapshot())
 			{
-				List<Projector> objects = null;
-				foreach (String i in getAllIDs())
+				if (p is WeaponBase)
+					continue;
+				if (!exclude.Equals(p))
 				{
-					Projector p = objectAt(i);
-					if (p is WeaponBase)
-						continue;
-					if (!exclude.Equals(p))
-					{
-						if (objects == null)
-							objects = new List<Projector>();
-						objects.Add(p);
-					}
+					if (objects == null)
+						objects = new List<Projector>();
+					objects.Add(p);
 				}
-
-				return objects;
 			}
+
+			return objects;
 		}
 		public static List<Projector> getProjectiles(WeaponBase exclude, Projector target)
 		{
-			lock (theArray)
+			List<Projector> objects = null;
+			foreach (Projector p in getObjectsSnapshot())
 			{
-				List<Projector> objects = null;
-				foreach (String i in getAllIDs())
+				if (!(p is WeaponBase))
+					continue;
+				if (exclude != null && exclude.Equals(p))
+					continue;
+				WeaponBase w = (WeaponBase)p;
+				if (target != null)
 				{
-					Projector p = objectAt(i);
-					if (!(p is WeaponBase))
-						continue;
-					if (exclude != null && exclude.Equals(p))
-						continue;
-					WeaponBase w = (WeaponBase)p;
-					if (target != null)
+					if (w.origTarget != null && target.Equals(w.origTarget))
 					{
-						if (w.origTarget != null && target.Equals(w.origTarget))
-						{
-							if (objects == null)
-								objects = new List<Projector>();
-							objects.Add(p);
-							continue;
-						}
-						if (w.target != null && target.Equals(w.target))
-						{
-							if (objects == null)
-								objects = new List<Projector>();
-							objects.Add(p);
-							continue;
-						}
-					}
-					else
-					{ //target == null, so add anyway
 						if (objects == null)
 							objects = new List<Projector>();
 						objects.Add(p);
+						continue;
 					}
-				} //foreach
+					if (w.target != null && target.Equals(w.target))
+					{
+						if (objects == null)
+							objects = new List<Projector>();
+						objects.Add(p);
+						continue;
+					}
+				}
+				else
+				{ //target == null, so add anyway
+					if (objects == null)
+						objects = new List<Projector>();
+					objects.Add(p);
+				}
+			} //foreach
 
-				return objects;
-			}
+			return objects;
 		}
 		public static List<Projector> getProjectiles(Projector target)
 		{
@@ -269,25 +261,21 @@ namespace TDV
 		//that the object is dead.
 		public static List<Projector> getAliveObjects()
 		{
-			lock (theArray)
+			List<Projector> objects = null;
+
+			foreach (Projector p in getObjectsSnapshot())
 			{
-				List<Projector> objects = null;
+				if (p is WeaponBase)
+					continue;
 
-				foreach (String i in getAllIDs())
+				if (p.damage > 0)
 				{
-					Projector p = objectAt(i);
-					if (p is WeaponBase)
-						continue;
-
-					if (p.damage > 0)
-					{
-						if (objects == null)
-							objects = new List<Projector>();
-						objects.Add(p);
-					} //if found
-				} //foreach
-				return objects;
-			} //lock
+					if (objects == null)
+						objects = new List<Projector>();
+					objects.Add(p);
+				} //if found
+			} //foreach
+			return objects;
 		}
 
 		/// <summary>
@@ -628,22 +616,18 @@ namespace TDV
 		public static List<Projector> getNonterminatedObjects()
 		{
 			List<Projector> rangeArray = null;
-			lock (theArray)
+			foreach (Projector p in getObjectsSnapshot())
 			{
-				foreach (String i in getAllIDs())
-				{
-					Projector p = objectAt(i);
-					if (p is WeaponBase)
-						continue;
+				if (p is WeaponBase)
+					continue;
 
-					if (!p.unlisted && !p.isRequestedTerminated)
-					{
-						if (rangeArray == null)
-							rangeArray = new List<Projector>();
-						rangeArray.Add(p);
-					}
+				if (!p.unlisted && !p.isRequestedTerminated)
+				{
+					if (rangeArray == null)
+						rangeArray = new List<Projector>();
+					rangeArray.Add(p);
 				}
-			} //lock
+			}
 			return rangeArray;
 		}
 
@@ -667,9 +651,11 @@ namespace TDV
 			DSound.setListener(); //reset the listener, or create it
 			nextX = 0f;
 			m_completeCount = 0;
-			resetObjectCount();
-			theArray = null;
-			theArray = new Dictionary<String, Projector>();
+			lock (theArray)
+			{
+				theArray.Clear();
+				resetObjectCount();
+			}
 			holderArray = null;
 			holderArray = new ArrayList();
 			registerHolder();
@@ -689,14 +675,17 @@ namespace TDV
 
 		public static void resetObjectCount()
 		{
-			m_objectCount = 0;
-			numberOfNonlisted = 0;
+			lock (theArray)
+			{
+				m_objectCount = 0;
+				numberOfNonlisted = 0;
+			}
 		}
 
 		//stops all projectors.
 		public static void terminateAllProjectors(bool wait)
 		{
-			if (theArray == null)
+			if (holderArray == null)
 				return;
 			System.Diagnostics.Trace.WriteLine("Terminating all holders...");
 			foreach (Holder h in holderArray)
@@ -1110,8 +1099,13 @@ namespace TDV
 		/// <returns>The object if it was found, or NULL otherwise. This method uses TryGetValue since it is possible to test for tags that don't exist, especially in an online game.</returns>
 		public static Projector objectAt(String id)
 		{
-			Projector p = null;
-			return (!theArray.TryGetValue(id, out p)) ? null : p;
+			if (id == null)
+				return null;
+			lock (theArray)
+			{
+				Projector p;
+				return theArray.TryGetValue(id, out p) ? p : null;
+			}
 		}
 
 		private static void readDestroyed()
@@ -1179,9 +1173,7 @@ namespace TDV
 
 		public static void disposeAllProjectors()
 		{
-			if (theArray == null)
-				return;
-			foreach (Projector p in theArray.Values)
+			foreach (Projector p in getObjectsSnapshot())
 				p.Dispose();
 		}
 
@@ -1222,59 +1214,53 @@ namespace TDV
 
 		private static String getID()
 		{
-			bool validID = false;
-			String theID = null;
-			while (!validID)
+			char[] chars = new char[Common.getRandom(10, 30)];
+			int n = chars.Length;
+			for (int i = 0; i < n; i++)
 			{
-				char[] chars = new char[Common.getRandom(10, 30)];
-				int n = chars.Length;
-				for (int i = 0; i < n; i++)
-				{
-					//If set, we will select a number 0-9,
-					//else a letter
-					bool selectNumber = Common.getRandom(1, 2) == 2;
-					if (selectNumber)
-						chars[i] = (char)Common.getRandom('0', '9');
-					else
-						chars[i] = (char)Common.getRandom('A', 'Z');
-				}
-				theID = new String(chars);
-				validID = !theArray.ContainsKey(theID);
-			} //while
-			return theID;
+				//If set, we will select a number 0-9,
+				//else a letter
+				bool selectNumber = Common.getRandom(1, 2) == 2;
+				if (selectNumber)
+					chars[i] = (char)Common.getRandom('0', '9');
+				else
+					chars[i] = (char)Common.getRandom('A', 'Z');
+			}
+			return new string(chars);
 		}
 
-		/// <summary>
-		///  Gets all IDs in the object table.
-		///  This includes projectiles. You can enumerate over the collection using
-		///  type String.
-		/// </summary>
-		/// <returns>KeyCollection containing all IDS</returns>
-		public static Dictionary<String, Projector>.KeyCollection getAllIDs()
+		// Snapshots freeze membership, not the state of each aircraft or weapon.
+		internal static Projector[] getObjectsSnapshot()
 		{
-			return theArray.Keys;
+			lock (theArray)
+				return theArray.Values.ToArray();
+		}
+
+		public static Dictionary<string, Projector>.KeyCollection getAllIDs()
+		{
+			// Preserve the public return type without exposing a live key collection.
+			lock (theArray)
+				return new Dictionary<string, Projector>(theArray).Keys;
+		}
+
+		internal static KeyValuePair<string, Projector>[] getNonWeaponSnapshot()
+		{
+			KeyValuePair<string, Projector>[] snapshot;
+			lock (theArray)
+				snapshot = theArray.ToArray();
+			return snapshot.Where(entry => !(entry.Value is WeaponBase)).ToArray();
 		}
 
 		public static String[] getAllNonWeaponIDs()
 		{
-			String[] ids = new String[m_objectCount];
-			int i = 0;
-			foreach (String s in getAllIDs())
-			{
-				if (objectAt(s) is WeaponBase)
-					continue;
-				ids[i++] = s;
-			}
-			return ids;
+			return getNonWeaponSnapshot().Select(entry => entry.Key).ToArray();
 		}
 
 		public static void clearLocks(String id)
 		{
-			foreach (String s in getAllIDs())
-			{
-				if (objectAt(s) is MissionObjectBase)
-					((MissionObjectBase)objectAt(s)).removeLockIf(id);
-			}
+			foreach (Projector p in getObjectsSnapshot())
+				if (p is MissionObjectBase)
+					((MissionObjectBase)p).removeLockIf(id);
 		}
 
 		public static void incrementTeam(Projector.TeamColors c)
@@ -1319,36 +1305,38 @@ namespace TDV
 		{
 			bool endSpectatorMode = false;
 			bool dirtyTrack = true; //Pick random player to spectate when first entering mode.
-			if (m_objectCount == 0)
+			if (length == 0)
 				SapiSpeech.speak("There are no players currently in the game. You can wait for players or press ESCAPE to exit.", SapiSpeech.SpeakFlag.interruptable);
 			while (!endSpectatorMode)
 			{
-				if (m_objectCount > 0 //in case spectator has entered game with 0 players, IE: empty FFA
+				if (length > 0 //in case spectator has entered game with 0 players, IE: empty FFA
 					&& (DXInput.isFirstPress(Key.L) || dirtyTrack))
 				{
-					String[] names = new String[m_objectCount];
-					String[] ids = new String[names.Length];
-					int i = 0;
-					foreach (String s in getAllNonWeaponIDs())
-					{
-						//Make current id tracked a blank option so it can't be selected.
-						names[i] = (!String.IsNullOrEmpty(currentTrack) && currentTrack.Equals(s)) ? "" : objectAt(s).name;
-						ids[i++] = s;
-					} //foreach
-					if (m_objectCount == 1 && !string.IsNullOrEmpty(currentTrack) && currentTrack.Equals(ids[0]))
-						continue;			//No need to present menu if we're spectating a craft and its the only craft in the game.
+					var players = getNonWeaponSnapshot();
+					string[] names = new string[players.Length];
+					for (int i = 0; i < players.Length; i++)
+						names[i] = players[i].Key == currentTrack ? "" : players[i].Value.name;
 
-					int choice = (dirtyTrack) ? Common.getRandomItem(names) : Common.GenerateMenu(null, names);
-					if (choice == -1)
-						continue;
-					if (!String.IsNullOrEmpty(currentTrack) && !dirtyTrack)
-						objectAt(currentTrack).removeSpectator();
-					currentTrack = ids[choice];
-					objectAt(ids[choice]).setSpectator();
-					SapiSpeech.speak("You are now tracking " + names[choice], SapiSpeech.SpeakFlag.interruptable);
-					dirtyTrack = false;
+					if (players.Length > 0 && !(players.Length == 1 && players[0].Key == currentTrack))
+					{
+						int choice = dirtyTrack ? Common.getRandomItem(names) : Common.GenerateMenu(null, names);
+						if (choice != -1)
+						{
+							var selected = players[choice];
+							// The player may have left or been replaced while the menu was open.
+							if (ReferenceEquals(objectAt(selected.Key), selected.Value))
+							{
+								if (!dirtyTrack)
+									objectAt(currentTrack)?.removeSpectator();
+								currentTrack = selected.Key;
+								selected.Value.setSpectator();
+								SapiSpeech.speak("You are now tracking " + names[choice], SapiSpeech.SpeakFlag.interruptable);
+								dirtyTrack = false;
+							}
+						}
+					}
 				} //if l
-				dirtyTrack = !String.IsNullOrEmpty(currentTrack) && objectAt(currentTrack) == null;
+				dirtyTrack = objectAt(currentTrack) == null;
 				if (DXInput.isFirstPress(Key.Escape) || isGameFinished())
 					endSpectatorMode = true;
 				Common.executeExtraCommands(Common.getServerItems());
@@ -1479,13 +1467,7 @@ namespace TDV
 		/// <returns>True if the number of objects alive is at most num, false otherwise.</returns>
 		public static bool areAtMost(int num)
 		{
-			foreach (Projector p in theArray.Values)
-				System.Diagnostics.Trace.WriteLine(p.name);
-
-			System.Diagnostics.Trace.WriteLine("Are at most...");
-			System.Diagnostics.Trace.WriteLine(m_objectCount);
-			return m_objectCount <= num;
-
+			return length <= num;
 		}
 
 		private static bool isTrainingFinished()

@@ -1559,26 +1559,15 @@ namespace TDV
 
 		public short getRank()
 		{
-			lock (Interaction.theArray) {
-				Aircraft[] theArray = new
-					Aircraft[Interaction.length - Interaction.numberOfNonlisted];
-				int i = 0;
-				foreach (String s in Interaction.getAllIDs()) {
-					if (Interaction.objectAt(s).unlisted || !(Interaction.objectAt(s) is Aircraft))
-						continue;
-					theArray[i++] = (Aircraft)Interaction.objectAt(s);
-				}
-				Array.Sort(theArray);
-				short rank = 0;
-				int index = i - 1;
-				while (index >= 0) {
-					rank++;
-					if (theArray[index].Equals(this))
-						return (rank);
-					index--;
-				}
-				return (-1);
-			}
+			var racers = new List<Aircraft>();
+			foreach (Projector p in Interaction.getObjectsSnapshot())
+				if (p is Aircraft && !p.unlisted)
+					racers.Add((Aircraft)p);
+			racers.Sort();
+			for (int i = racers.Count - 1; i >= 0; i--)
+				if (racers[i].Equals(this))
+					return (short)(racers.Count - i);
+			return -1;
 		}
 
 		/// <summary>
