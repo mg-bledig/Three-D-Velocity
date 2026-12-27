@@ -434,12 +434,18 @@ namespace TDV
 					Options.mode = Options.Modes.deathMatch;
 				} //if we didn't get a specific action to perform
 			} else { //if not ACB
-				string[] m1 = Common.returnSvOrSr(() => new string[] { "mainmenu_1.wav", "mainmenu_7.wav", "mainmenu_2.wav", "mainmenu_3.wav", "mainmenu_5.wav", "mainmenu_6.wav", "mainmenu_4.wav" },
-				() => new string[] { "Start a new game", "Load a saved game", "Mode selection", "Test speakers", "Settings", "Sound description", "Exit" }, Options.menuVoiceMode);
 				bool exitMenu = false;
 				int index = 0;
 				while (!exitMenu) {
-					index = Common.returnSvOrSr(() => Common.sVGenerateMenu(DXInput.JSDevice == null ? "mainmenu_i.wav" : "mainmenu_ijs.wav", m1, index, Common.getIncDecVol()), () => Common.GenerateMenu(DXInput.JSDevice == null ? "Main Menu. Use your arrow keys to navigate the options. Press ESCAPE to back out of any menu. Pressing HOME or END will move you to the top or bottom of a menu." : "Main Menu. Press down or right on the View Finder to move forward, and up or left to move backward through a menu. The fire button will select a choice, and the switch weapons button will back out of any menu.", m1, index, Common.getIncDecVol()), Options.menuVoiceMode);
+					Options.VoiceModes menuMode = Options.menuVoiceMode;
+					string[] m1 = Common.returnSvOrSr(() => new string[] { "mainmenu_1.wav", "mainmenu_7.wav", "mainmenu_2.wav", "mainmenu_3.wav", "mainmenu_5.wav", "mainmenu_6.wav", "mainmenu_4.wav" },
+					() => new string[] { "Start a new game", "Load a saved game", "Mode selection", "Test speakers", "Settings", "Sound description", "Exit" }, menuMode);
+					index = Common.returnSvOrSr(() => Common.sVGenerateMenu(DXInput.JSDevice == null ? "mainmenu_i.wav" : "mainmenu_ijs.wav", m1, index, Common.getIncDecVol()), () => Common.GenerateMenu(DXInput.JSDevice == null ? "Main Menu. Use your arrow keys to navigate the options. Press ESCAPE to back out of any menu. Pressing HOME or END will move you to the top or bottom of a menu." : "Main Menu. Press down or right on the View Finder to move forward, and up or left to move backward through a menu. The fire button will select a choice, and the switch weapons button will back out of any menu.", m1, index, Common.getIncDecVol()), menuMode);
+					// Rebuild the menu with recording names if text speech failed.
+					if (index == -1 && menuMode != Options.menuVoiceMode) {
+						index = 0;
+						continue;
+					}
 					switch (index) {
 						case 0: //start game
 							if (Options.mode == Options.Modes.none) { //start flight with no mode selected
@@ -1347,24 +1353,33 @@ namespace TDV
 		private static void setSVMode()
 		{
 			int choice = 0;
-			while (choice == 0)
+			while (choice == 0 && !Options.recordedFallback)
 				choice = Common.GenerateMenu("Choose a self-voicing option for menus", new string[] { "Self-voicing: menus will be announced using recorded speech", "Screen-reader: Menus will be read using your screen-reader" }) + 1;
-			Options.menuVoiceMode = (Options.VoiceModes)choice;
+			if (Options.recordedFallback)
+				return;
 			// Don't commit to the options file until the second choice is also selected,
 			// otherwise the user could exit the game before selecting the second choice, leaving the options in an undefined state.
 			// So we either commit everything or nothing at all.
 			int choice2 = 0;
-			while (choice2 == 0)
+			while (choice2 == 0 && !Options.recordedFallback)
 				choice2 = Common.GenerateMenu("Choose a self-voicing option for status messages. These are in-game announcements such as fuel readouts and speed", new string[] { "Self-voicing: Status messages will be announced using recorded speech", "Screen-reader: Status messages will be read using your screen-reader" }) + 1;
+			if (Options.recordedFallback)
+				return;
+			Options.menuVoiceMode = (Options.VoiceModes)choice;
 			Options.statusVoiceMode = (Options.VoiceModes)choice2;
 			if (Options.menuVoiceMode == Options.VoiceModes.screenReader || Options.statusVoiceMode == Options.VoiceModes.screenReader) {
 				// Next, switch to the user's screen reader for the speed test.
-				SapiSpeech.setSource(SapiSpeech.SpeechSource.auto);
+				if (SapiSpeech.source == SapiSpeech.SpeechSource.notSet)
+					SapiSpeech.setSource(SapiSpeech.SpeechSource.auto);
 				Common.GenerateMenu("Since you've opted to use a screen-reader, you'll be presented with a short piece of text on the next screen. Press ENTER when your screen-reader finishes speaking it.", new string[] { "Ok" });
+				if (Options.recordedFallback)
+					return;
 				System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew();
 				String testString = "I really have nothing interesting to put here not even the secret to life except this really long run on sentence that is probably the most boring thing you have ever read but that will help me get an idea of how fast your screen reader is speaking.";
 				float wordCount = testString.Split().Length;
 				Common.GenerateMenu(testString, new string[] { "Ok" });
+				if (Options.recordedFallback)
+					return;
 				SapiSpeech.screenReaderRate = w.ElapsedMilliseconds / wordCount;
 			}
 			Options.writeToFile();

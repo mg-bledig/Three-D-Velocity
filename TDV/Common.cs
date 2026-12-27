@@ -354,8 +354,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 					}
 
 					DSound.unloadSound(ref ISound);
-				} else // if SAPI
-					SapiSpeech.speak(intro, SapiSpeech.SpeakFlag.interruptable);
+				} else if (!SapiSpeech.trySpeak(intro, SapiSpeech.SpeakFlag.interruptable))
+					return -1;
 			} //if intro not null
 
 			DXInput.resetJSDP();
@@ -440,7 +440,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 					} else { //if sapi
 						if (!justEntered)
 							SapiSpeech.purge();
-						SapiSpeech.speak(menu[menuPos]);
+						if (!SapiSpeech.trySpeak(menu[menuPos], SapiSpeech.SpeakFlag.none))
+							return -1;
 					}
 					justEntered = false;
 					HasSaid = true;
@@ -563,8 +564,9 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		public static void handleError(Exception e, String msg)
 		{
 			error = true;
-			StreamWriter theFile = File.CreateText(Addendums.File.appPath +
-				String.Format("\\error{0}-{1}.log", DateTime.Now.ToString("MMM-d-yyyy h-m-s tt"), nextErr++));
+			string logPath = Addendums.File.appPath +
+				String.Format("\\error{0}-{1}.log", DateTime.Now.ToString("MMM-d-yyyy h-m-s tt"), nextErr++);
+			StreamWriter theFile = File.CreateText(logPath);
 
 			theFile.Write("Error log, created with build version {0}: {1}", Addendums.File.FileVersion, Environment.NewLine);
 			theFile.Write("Error base exception: {0}{1}Error Description: {2}{3}Stack trace: {4}", e.GetBaseException(), Environment.NewLine, e.Message, Environment.NewLine, e.StackTrace);
@@ -572,10 +574,16 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				theFile.Write(Environment.NewLine + "Extra information: " + msg);
 			theFile.Flush();
 			theFile.Close();
-			SapiSpeech.speak("An error has occurred in the program. An error log has been generated in error.log located in your application data directory. Press enter to terminate the program.", SapiSpeech.SpeakFlag.interruptable);
-			MessageBox.Show("An error has occured. A log has been generated.", "TDV.exe - Application Error",
-						 MessageBoxButtons.OK, MessageBoxIcon.Error);
-			menuNotifier.Set();
+			string message = "Three-D Velocity encountered an error. " + e.Message
+				+ Environment.NewLine + "Error log: " + logPath;
+			try {
+				SapiSpeech.speak("An error has occurred in the program. An error log has been generated in your application data directory. Press enter to terminate the program.", SapiSpeech.SpeakFlag.interruptable);
+			}
+			catch (Exception speechError) {
+				System.Diagnostics.Trace.WriteLine(speechError);
+			}
+			MessageBox.Show(message, "TDV.exe - Application Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+			menuNotifier?.Set();
 			SapiSpeech.enableJAWSHook();
 			Environment.Exit(0);
 		}

@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Added speech fallback between Windows SAPI, screen readers and recorded menus when a speech engine is unavailable. Saved voice preferences are retained.
 - Fixed audio resources left behind after Ogg playback and on shutdown. Stopped tracks can now be restarted.
 - Fixed crashes when a joystick button binding is unassigned or outside the available button range.
 - Fixed invalid turn rates and heading changes when the aircraft has little or no horizontal speed.

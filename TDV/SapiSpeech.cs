@@ -88,31 +88,64 @@ namespace TDV
 			get { return m_source; }
 		}
 
-		/// <summary>
-		/// Initializes SAPI. This step is optional, but it's recommended to always have
-		/// SAPI initialized at least as a fallback.
-		/// The method also removes the JAWS keyboard hook.
-		/// </summary>
-		private static void initialize()
-		{
-			if (voice == null)
-				voice = new SpeechSynthesizer();
-		}
+		private static bool sapiFailed;
 
-		/// <summary>
-		/// Sets the screen reader to use.
-		/// </summary>
-		/// <param name="source">The speaking source, such as SpeechSource.JAWS</param>
+		// Loading preferences must not require a working synthesizer. Recorded menus
+		// may never need one, and a temporary fallback must not change the saved source.
 		public static void setSource(SpeechSource source)
 		{
 			m_source = source;
-			System.Diagnostics.Trace.WriteLine("Set speech source to " + source);
-			if (source == SpeechSource.SAPI)
-				initialize();
-			else {
-				initializeJAWS();
-				initializeWinEyes(); //if they have both JAWS and winEyes installed, load both since
-																									//they could unload JAWS at any time.
+		}
+
+		private static void disableSapi(Exception error)
+		{
+			sapiFailed = true;
+			Trace.WriteLine(error);
+			SpeechSynthesizer failed = voice;
+			voice = null;
+			try { failed?.Dispose(); }
+			catch (Exception e) { Trace.WriteLine(e); }
+		}
+
+		private static bool trySapi(string text)
+		{
+			if (sapiFailed)
+				return false;
+			try {
+				if (voice == null)
+					voice = new SpeechSynthesizer();
+				watch.Reset();
+				Prompt prompt = voice.SpeakAsync(text);
+				// A short prompt can finish before the first state check.
+				Stopwatch wait = Stopwatch.StartNew();
+				while (!prompt.IsCompleted && voice.State != SynthesizerState.Speaking) {
+					if (wait.ElapsedMilliseconds >= 1000)
+						throw new TimeoutException("SAPI did not start speaking.");
+					Thread.Sleep(1);
+				}
+				return true;
+			}
+			catch (Exception e) {
+				disableSapi(e);
+				return false;
+			}
+		}
+
+		private static bool tryScreenReader(string text, bool interrupt)
+		{
+			bool jawsSpoke = initializeJAWS() && sayThroughJAWS(text, interrupt);
+			if (!jawsSpoke && !callNvda(() => Environment.Is64BitProcess ? nvdaController64_speakText(text) : nvdaController_speakText(text)))
+				return false;
+			startSpeakTimerOn(text);
+			return true;
+		}
+
+		private static bool callNvda(Func<int> call)
+		{
+			try { return call() == 0; }
+			catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException) {
+				Trace.WriteLine(e);
+				return false;
 			}
 		}
 
@@ -148,28 +181,25 @@ namespace TDV
 		/// <param name="flag">The way the string should be spoken. For example, if noInterrupt is passed, then the thread is halted until the message is finished speaking. See the flags enum for a description of each flag.</param>
 		public static void speak(string sayString, SpeakFlag flag)
 		{
-			if (flag == SpeakFlag.interruptableButStop || flag == SpeakFlag.noInterruptButStop) {
+			trySpeak(sayString, flag);
+		}
+
+		internal static bool trySpeak(string sayString, SpeakFlag flag)
+		{
+			bool interrupt = flag == SpeakFlag.interruptableButStop || flag == SpeakFlag.noInterruptButStop;
+			if (interrupt)
 				purge();
-			}
 			sayString = processText(sayString);
 			lastSpokenString = sayString;
-			if (source == SpeechSource.auto) {
-				if (initializeJAWS() && sayThroughJAWS(sayString, flag == SpeakFlag.interruptableButStop || flag == SpeakFlag.noInterruptButStop)) {
-					startSpeakTimerOn(sayString);
-				} else if (((Environment.Is64BitProcess) ? nvdaController64_speakText(sayString) : nvdaController_speakText(sayString)) == 0) {
-					startSpeakTimerOn(sayString);
-				}
-			} else {
-				// if we got down here, none of the other screen readers are loaded or source is SAPI
-				initialize();
-				voice.SpeakAsync(sayString);
-				// Wait for SAPI to actually begin speaking, otherwise we'll get a race condition where a query to isSpeaking will return false if
-				// SAPI takes a little while to start speaking the string.
-				while (!isSpeaking())
-					Thread.Sleep(0);
+			bool spoken = source == SpeechSource.auto
+				? tryScreenReader(sayString, interrupt) || trySapi(sayString)
+				: trySapi(sayString) || tryScreenReader(sayString, interrupt);
+			if (!spoken) {
+				Options.recordedFallback = true;
+				return false;
 			}
 			if (flag == SpeakFlag.none)
-				return;
+				return true;
 			if (flag == SpeakFlag.interruptable || flag == SpeakFlag.interruptableButStop) {
 				while (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()) { // So the loop doesn't break if we hold ENTER for too long.
 					if (!isSpeaking())
@@ -184,6 +214,7 @@ namespace TDV
 				}
 				Thread.Sleep(10);
 			}
+			return true;
 		}
 
 		/// <summary>
@@ -203,7 +234,11 @@ namespace TDV
 		{
 			if (watch.IsRunning)
 				return watch.ElapsedMilliseconds < timeRequiredToSpeak;
-			return voice != null && voice.State == SynthesizerState.Speaking;
+			try { return voice != null && voice.State == SynthesizerState.Speaking; }
+			catch (Exception e) {
+				disableSapi(e);
+				return false;
+			}
 		}
 
 		/// <summary>
@@ -216,20 +251,19 @@ namespace TDV
 			if (voice != null) {
 				try {
 					voice.SpeakAsyncCancelAll();
-				} catch (System.OperationCanceledException) {
+				} catch (OperationCanceledException) {
+				} catch (Exception e) {
+					disableSapi(e);
 				}
-				// Block here so we don't get a race condition while canceling SAPI.
-				while (isSpeaking())
-					Thread.Sleep(0);
+				// Allow cancellation to finish without blocking a recorded menu indefinitely.
+				Stopwatch wait = Stopwatch.StartNew();
+				while (isSpeaking() && wait.ElapsedMilliseconds < 1000)
+					Thread.Sleep(1);
 			}
 			if (JAWS != null) {
 				stopJAWSSpeech();
 			}
-			// NVDA fails silently so we can safely make these calls even with a system that has no NVDA installed.
-			if (Environment.Is64BitProcess)
-				nvdaController64_cancelSpeech();
-			else
-				nvdaController_cancelSpeech();
+			callNvda(() => Environment.Is64BitProcess ? nvdaController64_cancelSpeech() : nvdaController_cancelSpeech());
 		}
 
 		/// <summary>
@@ -264,11 +298,18 @@ namespace TDV
 		{
 			if (JAWS != null)
 				return true;
-			JAWS = Type.GetTypeFromProgID("FreedomSci.JawsApi");
-			if (JAWS == null)
+			try {
+				Type type = Type.GetTypeFromProgID("FreedomSci.JawsApi");
+				if (type == null)
+					return false;
+				oJAWS = Activator.CreateInstance(type);
+				JAWS = type;
+				return true;
+			}
+			catch (Exception e) {
+				Trace.WriteLine(e);
 				return false;
-			oJAWS = Activator.CreateInstance(JAWS);
-			return true;
+			}
 		}
 		private static bool initializeWinEyes()
 		{
@@ -290,10 +331,13 @@ namespace TDV
 		{
 			if (JAWS == null)
 				return false;
-			Object res = JAWS.InvokeMember(methodName, System.Reflection.BindingFlags.InvokeMethod, null, oJAWS, args);
-			if (res == null)
+			try {
+				return true.Equals(JAWS.InvokeMember(methodName, System.Reflection.BindingFlags.InvokeMethod, null, oJAWS, args));
+			}
+			catch (Exception e) {
+				Trace.WriteLine(e);
 				return false;
-			return (bool)res;
+			}
 		}
 
 		private static bool invokeWinEyesMethod(String methodName, params Object[] args)
@@ -336,7 +380,7 @@ namespace TDV
 
 		private static void startSpeakTimerOn(String text)
 		{
-			timeRequiredToSpeak = (long)(text.Split(' ').Length * screenReaderRate);
+			timeRequiredToSpeak = (long)(text.Split(' ').Length * (screenReaderRate > 0 ? screenReaderRate : 350f));
 			watch.Reset();
 			watch.Start();
 		}

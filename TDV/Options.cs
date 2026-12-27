@@ -43,15 +43,18 @@ namespace TDV
 			teamDeath,
 			testing
 		}
+		// A speech outage affects this session only. Save the player's actual choices.
+		internal static bool recordedFallback;
+		private static VoiceModes preferredMenu, preferredStatus;
 		public static VoiceModes menuVoiceMode
 		{
-			get;
-			set;
+			get { return recordedFallback ? VoiceModes.selfVoice : preferredMenu; }
+			set { preferredMenu = value; }
 		}
 		public static VoiceModes statusVoiceMode
 		{
-			get;
-			set;
+			get { return recordedFallback ? VoiceModes.selfVoice : preferredStatus; }
+			set { preferredStatus = value; }
 		}
 		public static int hour
 		{
@@ -323,8 +326,8 @@ namespace TDV
 			s.Write(ipOrDomain);
 			s.Write(callSign);
 			s.Write(playRIO);
-			s.Write((byte)menuVoiceMode);
-			s.Write((byte)statusVoiceMode);
+			s.Write((byte)preferredMenu);
+			s.Write((byte)preferredStatus);
 			s.Write(SapiSpeech.screenReaderRate);
 			s.Flush();
 			s.Close();
@@ -386,7 +389,7 @@ namespace TDV
 			}
 			finally
 			{
-				s.Close();
+				s?.Close();
 			}
 		}
 
