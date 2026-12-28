@@ -99,7 +99,9 @@ namespace TDV
 		private int[] m_ammunition;
 		private Projector m_LCSTarget;
 		private static ExtendedAudioBuffer lockSound, lockAlertSound;
+		private readonly object gunSoundLock = new object();
 		private ExtendedAudioBuffer gunSound;
+		private bool gunSoundRetired;
 		private Projector m_target;
 		private bool explosiveDeleted; //is true if a weapon was deleted
 																																	//on its call to Explosive.onTick()
@@ -322,7 +324,13 @@ namespace TDV
 		public WeaponTypes weaponIndex
 		{
 			get { return (m_weaponIndex); }
-			set { m_weaponIndex = value; }
+			set {
+				lock (gunSoundLock) {
+					if (m_weaponIndex == WeaponTypes.guns && value != WeaponTypes.guns && gunSound != null)
+						stopGunSound();
+					m_weaponIndex = value;
+				}
+			}
 		}
 		public int lastMaxIndex
 		{
@@ -364,7 +372,10 @@ namespace TDV
 
 		public void freeResources()
 		{
-			setStrafe(false);
+			lock (gunSoundLock) {
+				gunSoundRetired = true;
+				stopGunSound();
+			}
 			DSound.unloadSound(ref lockSound);
 			DSound.unloadSound(ref lockAlertSound);
 		}
@@ -885,22 +896,35 @@ Range reachRange)
 
 		/// <summary>
 		/// Turns strafing on or off. If strafing is on, the gun sound is looped and
-		/// use() will fire off ten shots. Else it will stop playing the strafing sound. So it will call this method to start the gun sound and let fly ten.
+		/// use() fires the initial shot and up to ten additional rounds.
 		/// </summary>
 		/// <param name="status">True to turn strafing on or leave it on, false to turn it off or leave it off.</param>
 		public void setStrafe(bool status)
 		{
-			if (status) {
+			// Input and projectile creation can both request playback during the same burst.
+			lock (gunSoundLock) {
+				if (gunSoundRetired)
+					return;
+				if (!status || weaponIndex != WeaponTypes.guns || ammunitionFor(WeaponTypes.guns) == 0) {
+					stopGunSound();
+					return;
+				}
 				if (gunSound == null)
 					gunSound = creator.loadSound(creator.soundPath + "gun1.wav");
-				creator.playSound(gunSound, false, true);
-				if (isValidLock() && getLockedTarget() is Aircraft)
-					((Aircraft)getLockedTarget()).notifyOf(Notifications.strafe, inFiringRange());
-			} else {
-				if (creator.isSender())
-					stoppedStrafe = false;
-				DSound.unloadSound(ref gunSound);
+				// AI playback also refreshes the moving emitter's 3D position.
+				if (creator.isAI || !DSound.isPlaying(gunSound))
+					creator.playSound(gunSound, false, true);
 			}
+			if (isValidLock() && getLockedTarget() is Aircraft)
+				((Aircraft)getLockedTarget()).notifyOf(Notifications.strafe, inFiringRange());
+		}
+
+		// Caller holds gunSoundLock. Keep target callbacks outside this lock.
+		private void stopGunSound()
+		{
+			if (creator.isSender())
+				stoppedStrafe = false;
+			DSound.unloadSound(ref gunSound);
 		}
 
 
