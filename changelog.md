@@ -3,6 +3,8 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Simulator scores are saved safely in mission.tdv. If the record is incomplete, the game warns you and leaves it untouched.
+
 - Spectators can check administrator permissions during a game. Failed game starts now return players to the hangar.
 - The dedicated server reports games that have not stopped within 15 seconds and leaves their shared logs open.
 - Cancelled or stalled weapons pauses no longer block saving or loading indefinitely. Recorded speech and destruction announcements recover from interrupted or stalled playback.

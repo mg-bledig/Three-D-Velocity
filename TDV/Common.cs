@@ -697,8 +697,10 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				return;
 			} //if playing online
 
-			if (Mission.isMission)
-				Mission.enterMissionMode();
+			if (Mission.isMission && !Mission.enterMissionMode()) {
+				menuNotifier.Set();
+				return;
+			}
 			//Initialize mission mode in case we need to start some music for a mode
 			startMusic();
 			System.Diagnostics.Trace.WriteLine("started music");

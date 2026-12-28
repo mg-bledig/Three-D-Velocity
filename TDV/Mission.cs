@@ -214,36 +214,80 @@ namespace TDV
 			get;
 			set;
 		}
-		public static void readFromFile()
+		// Only a missing file means a new profile. Never apply a partial set of scores.
+		private static byte[] readQualifications()
 		{
-			if (File.Exists(missionFile))
-			{
-				BinaryReader s = new BinaryReader(
-								new FileStream(missionFile, FileMode.Open, FileAccess.Read));
-				racingScore = s.ReadByte();
-				racesComplete = s.ReadByte();
-				deathMatchScore = s.ReadByte();
-				deathMatchesComplete = s.ReadByte();
-			} //if file exists
+			try {
+				using (var reader = new BinaryReader(File.OpenRead(missionFile))) {
+					if (reader.BaseStream.Length != 4)
+						throw new InvalidDataException("The simulator record in mission.tdv is damaged.");
+					return new[] { reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte() };
+				}
+			} catch (FileNotFoundException) {
+				return null;
+			}
+		}
+
+		private static void reportQualificationError(string message)
+		{
+			System.Diagnostics.Trace.TraceWarning(message);
+			if (!SapiSpeech.trySpeak(message, SapiSpeech.SpeakFlag.noInterrupt))
+				MessageBox.Show(message, "Three-D Velocity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+		}
+
+		public static bool readFromFile()
+		{
+			try {
+				byte[] scores = readQualifications();
+				if (scores != null) {
+					racingScore = scores[0];
+					racesComplete = scores[1];
+					deathMatchScore = scores[2];
+					deathMatchesComplete = scores[3];
+				}
+				return true;
+			} catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException) {
+				reportQualificationError("Could not read simulator scores. " + e.Message
+					+ " Restore mission.tdv from a backup if it is damaged.");
+				return false;
+			}
 		}
 
 		public static void writeToFile()
 		{
-			BinaryWriter s = new BinaryWriter(new FileStream(missionFile, FileMode.Create, FileAccess.Write));
-			/*
-		 s.Write((byte)50);
-		 s.Write((byte)50);
-		 s.Write((byte)50);
-		 s.Write((byte)50);
-		 s.Close();
-		 if (1 == 1)
-			 return;
-			 */
-			s.Write(racingScore);
-			s.Write(racesComplete);
-			s.Write(deathMatchScore);
-			s.Write(deathMatchesComplete);
-			s.Close();
+			try {
+				saveQualifications();
+			} catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException) {
+				reportQualificationError("Simulator scores were not saved. " + e.Message);
+			}
+		}
+
+		private static void saveQualifications()
+		{
+			string file = missionFile;
+			string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			bool created = false;
+			try {
+				using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+					created = true;
+					byte[] scores = { racingScore, racesComplete, deathMatchScore, deathMatchesComplete };
+					stream.Write(scores, 0, scores.Length);
+					stream.Flush(true);
+				}
+				// Refuelling can also trigger a write after loading a story slot.
+				// Check the destination again before replacing any existing record.
+				if (readQualifications() == null)
+					File.Move(temp, file);
+				else
+					File.Replace(temp, file, null);
+			} catch {
+				if (created) {
+					try { File.Delete(temp); }
+					catch (IOException) { }
+					catch (UnauthorizedAccessException) { }
+				}
+				throw;
+			}
 		}
 		private static Options.Modes getCurrentMode()
 		{
@@ -260,11 +304,11 @@ namespace TDV
 			return (Options.Modes.mission);
 		}
 
-		public static void enterMissionMode()
+		public static bool enterMissionMode()
 		{
 			pointsWorth = 0; //reset the point value
-			if (!Options.isDemo)
-				readFromFile();
+			if (!Options.isDemo && !readFromFile() && !Options.loadedFromMainMenu)
+				return false;
 			bool rComplete = (Options.loadedFromMainMenu) ? true : (racingScore >= passingRacingScore);
 			bool dComplete = (Options.loadedFromMainMenu) ? true : (deathMatchScore >= passingDeathMatchScore);
 			if (!Options.loadedFromMainMenu)
@@ -276,7 +320,7 @@ namespace TDV
 
 			Options.mode = getCurrentMode();
 			if (Options.loadedFromMainMenu)
-				return;
+				return true;
 			if (Options.mode == Options.Modes.mission)
 			{
 				Common.mainGUI.startWaitCursor();
@@ -391,6 +435,7 @@ namespace TDV
 				//h.add(new RadarTower(208, 282, true));
 				Common.mainGUI.stopWaitCursor();
 			} //if mission
+			return true;
 		}
 
 		//if a player's score isn't high enough, call to this method will cause them to start over.
