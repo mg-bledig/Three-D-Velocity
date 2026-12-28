@@ -2944,6 +2944,20 @@ weapon.firingRange);
 		{
 			pauseInput();
 			Interaction.stopAndMute(false);
+			try {
+				runOptionsMenu();
+			} finally {
+				if (Options.requestedShutdown)
+					Interaction.holderAt(1).changeHaultStatus(false);
+				else {
+					Interaction.resumeAndUnmute();
+					resumeInput();
+				}
+			}
+		}
+
+		private void runOptionsMenu()
+		{
 			bool exitCode = false;
 			string[] options = Common.returnSvOrSr(() => new string[]{ "o_1.wav",
 				"o_2.wav",
@@ -3033,7 +3047,12 @@ weapon.firingRange);
 							+ 1;
 						if (slotSave == 0)
 							break;
-						Common.saveGame(slotSave);
+						if (!Common.saveGame(slotSave)) {
+							if (!Options.requestedShutdown)
+								announceSaveFailure(slotSave);
+							// Do not attempt another disk write or announce "Settings updated".
+							return;
+						}
 						break;
 
 					case 5: //load game
@@ -3057,8 +3076,28 @@ weapon.firingRange);
 				return;
 			Options.writeToFile();
 			SapiSpeech.playOrSpeakMenu(DSound.NSoundPath + "\\o_c.wav", "Settings updated");
-			Interaction.resumeAndUnmute();
-			resumeInput();
+		}
+
+		private static void announceSaveFailure(int slot)
+		{
+			string message = "Could not save the game. Please try slot " + slot + " again.";
+			bool recorded = Options.menuVoiceMode == Options.VoiceModes.selfVoice;
+			if (!recorded && SapiSpeech.trySpeak(message, SapiSpeech.SpeakFlag.noInterruptButStop))
+				return;
+
+			// Use the same full-volume channel as recorded menu items while the game is muted.
+			try {
+				using (var clip = DSound.LoadSoundAlwaysLoud(Path.Combine(DSound.NSoundPath, "save_failed.wav"))) {
+					DSound.PlaySound(clip, true, false);
+					var wait = System.Diagnostics.Stopwatch.StartNew();
+					while (!Options.requestedShutdown && DSound.isPlaying(clip) && wait.ElapsedMilliseconds < 5000)
+						Thread.Sleep(10);
+				}
+			} catch (Exception e) {
+				System.Diagnostics.Trace.TraceWarning("Could not play save warning: " + e);
+				if (recorded && !Options.requestedShutdown)
+					SapiSpeech.trySpeak(message, SapiSpeech.SpeakFlag.noInterruptButStop);
+			}
 		}
 
 		private void updateOpenPosition()

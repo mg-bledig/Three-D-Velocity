@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- If the weapons pause times out or a story save cannot be written, the game announces the failure and returns you to flight with the previous slot intact.
 - Mission saves now preserve in-flight missile interceptors and reconnect them to the correct cruise missiles on load.
 - Simulator scores are saved safely in mission.tdv. If the record is incomplete, the game warns you and leaves it untouched.
 

@@ -352,6 +352,11 @@
       <Link>s\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- "Could not" from s/n/c2.wav followed by "Save game" from s/n/o_4.wav. -->
+    <Content Include="Audio\save_failed.wav">
+      <Link>s\n\save_failed.wav</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Three-D-Velocity-Binaries\maps\**\*">
       <Link>maps\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

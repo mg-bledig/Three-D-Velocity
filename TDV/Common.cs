@@ -1169,12 +1169,22 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			startMusic(filename, musicVolume);
 		}
 
-		public static void saveGame(int slot)
+		public static bool saveGame(int slot)
 		{
-			Holder h = Interaction.holderAt(1);
-			if (!h.waitForHalt())
-				return;
+			if (!Interaction.holderAt(1).waitForHalt())
+				return false;
 
+			try {
+				writeMissionSave(slot);
+				return true;
+			} catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException) {
+				System.Diagnostics.Trace.TraceWarning("Could not save mission in slot " + slot + ": " + e);
+				return false;
+			}
+		}
+
+		private static void writeMissionSave(int slot)
+		{
 			string file = Path.Combine(Addendums.File.appPath, String.Format("mission_save{0}.tdv", slot));
 			string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			// Keep the old slot intact until the entire replacement is closed.
