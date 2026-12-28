@@ -1372,8 +1372,10 @@ namespace TDV
 					targetSolutionSound3 = loadSound(soundPath + "alarm7.wav");
 				if (altitudeWarningAlarm == null)
 					altitudeWarningAlarm = loadSound(soundPath + "alarm1.wav");
-				if (turnSignal == null)
+				if (turnSignal == null) {
 					turnSignal = DSound.LoadSound(soundPath + "alarm3.wav");
+					turnSignal.setVolume(1.413f); // +3 dB over the original recording
+				}
 				if (selfDestAlarm == null)
 					selfDestAlarm = DSound.LoadSound(soundPath + "alarm9.wav");
 			}
@@ -1495,12 +1497,10 @@ namespace TDV
 					turnSignal.stop();
 				return;
 			}
-			float x = 0;
-			float y = 0;
-			float z = 0;
-			x = this.x;
-			y = this.y;
-			z = this.z;
+			float x = this.x;
+			float y = this.y;
+			// Match updateListener: the exterior listener is at ground level.
+			float z = pov == PointOfView.interior ? this.z : 0f;
 			Degrees.moveObject(ref x, ref y, currentStraightaway.direction, 1f, 3f);
 			DSound.PlaySound3d(turnSignal, false, true, x, z, y);
 		}
@@ -2534,10 +2534,10 @@ weapon.firingRange);
 			}
 			if (navigatingToSector())
 				stopSectorNav();
+			int pDir = direction;
 			if (isAI)
 				turnLeft();
 			if (!isAI) {
-				int pDir = direction;
 				if (DXInput.JSDevice == null)
 					turnLeft();
 				else
@@ -2545,11 +2545,8 @@ weapon.firingRange);
 				if (pDir != direction)
 					speakCourseChange();
 			}
-			if (isInTurn) {
-				Degrees.Rotation rotation = Degrees.getShortestRotation(direction, currentStraightaway.direction);
-				if (rotation != Degrees.Rotation.counterClockwise && rotation != Degrees.Rotation.equal)
-					brake();
-			}
+			if (isInTurn && Degrees.getShortestRotation(pDir, currentStraightaway.direction) == Degrees.Rotation.clockwise)
+				brake();
 		}
 		private void turnRight(bool transfer)
 		{
@@ -2559,10 +2556,10 @@ weapon.firingRange);
 			}
 			if (navigatingToSector())
 				stopSectorNav();
+			int pDir = direction;
 			if (isAI)
 				turnRight();
 			if (!isAI) {
-				int pDir = direction;
 				if (DXInput.JSDevice == null)
 					turnRight();
 				else
@@ -2570,11 +2567,8 @@ weapon.firingRange);
 				if (pDir != direction)
 					speakCourseChange();
 			}
-			if (isInTurn) {
-				Degrees.Rotation rotation = Degrees.getShortestRotation(direction, currentStraightaway.direction);
-				if (rotation != Degrees.Rotation.clockwise && rotation != Degrees.Rotation.equal)
-					brake();
-			}
+			if (isInTurn && Degrees.getShortestRotation(pDir, currentStraightaway.direction) == Degrees.Rotation.counterClockwise)
+				brake();
 		}
 
 		public override void bankLeft()

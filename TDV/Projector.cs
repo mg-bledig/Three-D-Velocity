@@ -264,7 +264,8 @@ namespace TDV
 		public int direction
 		{
 			get { return (m_direction); }
-			set { m_direction = value; }
+			// Explicit heading changes (including lap resets) must also reset fractional turning.
+			set { m_direction = value; curDir = value; }
 		}
 
 		//The nose angle of the object viz. upward or downward tilt

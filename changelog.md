@@ -3,6 +3,8 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Racing now keeps the reset heading on the next lap. Turning toward a target no longer triggers the speedbrake when you reach or pass it.
+- Racing turn cues are 3 dB louder and play at listener height in both cockpit and exterior views.
 - The player's gun now uses one continuous sound per burst and stops on release, weapon change or empty ammunition. Cleanup can no longer dispose the sound during a play call.
 - If the weapons pause times out or a story save cannot be written, the game announces the failure and returns you to flight with the previous slot intact.
 - Mission saves now preserve in-flight missile interceptors and reconnect them to the correct cruise missiles on load.
