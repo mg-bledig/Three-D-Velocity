@@ -698,10 +698,12 @@ Range reachRange)
 						validWeapons.Add(w = new CruiseMissile(this));
 						break;
 					case WeaponTypes.missileInterceptor:
-						Projector iLock = getInterceptorLock();
-						if (iLock == null)
-							break;
-						target = iLock;
+						// During load the saved cruise missile may belong to a later aircraft.
+						if (!Options.isLoading) {
+							target = getInterceptorLock();
+							if (target == null)
+								break;
+						}
 						validWeapons.Add(w = new MissileInterceptor(this));
 						break;
 					case WeaponTypes.samMissile:
@@ -821,10 +823,28 @@ Range reachRange)
 			w.Write(lockIndex);
 			foreach (WeaponTypes i in Enum.GetValues(typeof(WeaponTypes)))
 				w.Write(ammunitionFor(i));
-			w.Write(maxIndex);
-			foreach (WeaponBase o in validWeapons)
+			// A missile can disappear one tick before its interceptor retires.
+			// Do not persist an interceptor without a restorable target.
+			var saved = validWeapons.FindAll(o => !(o is MissileInterceptor) ||
+				(o.origTarget is CruiseMissile && ReferenceEquals(Interaction.objectAt(o.origTarget.id), o.origTarget)));
+			w.Write(saved.Count - 1);
+			foreach (WeaponBase o in saved)
 				o.save(w);
 			w.Write(nextPos);
+		}
+
+		// Bind these links before the first update, even if the player saves again
+		// before weapons resume. Other projectiles keep their normal first-tick setup.
+		internal void restoreMissileTargets()
+		{
+			if (!isWaitingForLoad)
+				return;
+			for (int i = 0; i <= maxIndex; i++) {
+				if ((validWeapons[i] is MissileInterceptor || validWeapons[i] is CruiseMissile) && locks[i] != "-") {
+					validWeapons[i].lockOn(Interaction.objectAt(locks[i]));
+					locks[i] = "-";
+				}
+			}
 		}
 
 		public void load()

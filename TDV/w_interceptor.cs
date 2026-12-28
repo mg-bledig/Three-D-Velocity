@@ -21,7 +21,7 @@ namespace TDV
 
 
 		public MissileInterceptor(Weapons w)
-			: base(w, "p" + (int)WeaponTypes.cruiseMissile)
+			: base(w, "p" + (int)WeaponTypes.missileInterceptor)
 		{
 			type = WeaponTypes.missileInterceptor;
 			weapon.decreaseAmmunitionFor(WeaponTypes.missileInterceptor);

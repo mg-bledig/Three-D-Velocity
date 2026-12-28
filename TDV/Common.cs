@@ -1221,11 +1221,13 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			r.BaseStream.Position += 3 + 2 * sizeof(int);
 			int count = r.ReadInt32();
 			var ids = new HashSet<string>();
+			var cruiseIds = new HashSet<string>();
+			var interceptorTargets = new HashSet<string>();
 			int players = 0;
 			bool refueler = false;
 			for (int i = 0; i < count; i++) {
 				string name = r.ReadString();
-				if (!validSavedObject(r, ids))
+				if (!validSavedObject(r, ids, cruiseIds, interceptorTargets))
 					return false;
 
 				switch (name) {
@@ -1256,10 +1258,13 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 						break;
 				}
 			}
-			return players == 1 && (!julius || refueler) && r.BaseStream.Position == r.BaseStream.Length;
+			// Forward references are valid only if the target is a saved cruise missile.
+			return players == 1 && (!julius || refueler) && r.BaseStream.Position == r.BaseStream.Length
+				&& interceptorTargets.IsSubsetOf(cruiseIds);
 		}
 
-		private static bool validSavedObject(BinaryReader r, HashSet<string> ids)
+		private static bool validSavedObject(BinaryReader r, HashSet<string> ids,
+			HashSet<string> cruiseIds, HashSet<string> interceptorTargets)
 		{
 			// Projector.save after the ID: three flags, XYZ, heading, nose, damage, max damage, distance.
 			const int projectorBytes = 3 + 4 * sizeof(float) + 4 * sizeof(int);
@@ -1279,15 +1284,23 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 				WeaponTypes type = (WeaponTypes)(name[1] - '0');
 				if (type == WeaponTypes.landingBeaconLock)
 					return false;
-				r.ReadString(); // target
+				string target = r.ReadString();
 				r.BaseStream.Position += 2 * sizeof(float); // reach
-				if (!ids.Add(r.ReadString()))
+				string id = r.ReadString();
+				if (!ids.Add(id))
 					return false;
 				r.BaseStream.Position += projectorBytes + 1; // finished
 				if (type == WeaponTypes.missile)
 					r.ReadSingle();
-				if (type == WeaponTypes.cruiseMissile)
-					r.ReadInt64();
+				if (type == WeaponTypes.cruiseMissile) {
+					cruiseIds.Add(id);
+					r.ReadInt64(); // Only p3 includes the launch time.
+				}
+				if (type == WeaponTypes.missileInterceptor) {
+					if (target == "-")
+						return false;
+					interceptorTargets.Add(target);
+				}
 			}
 			r.ReadInt32(); // next projectile number
 			return true;
@@ -1338,6 +1351,8 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 						p.load();
 						Interaction.holderAt(0).add(p);
 					}
+					foreach (var entry in Interaction.getNonWeaponSnapshot())
+						((MissionObjectBase)entry.Value).weapon.restoreMissileTargets();
 					if (Mission.isJuliusFight)
 						Mission.refueler.setJuliusHoverPosition();
 					startMusic();

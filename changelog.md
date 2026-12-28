@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Mission saves now preserve in-flight missile interceptors and reconnect them to the correct cruise missiles on load.
 - Simulator scores are saved safely in mission.tdv. If the record is incomplete, the game warns you and leaves it untouched.
 
 - Spectators can check administrator permissions during a game. Failed game starts now return players to the hangar.
