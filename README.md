@@ -77,30 +77,24 @@ If you find any bugs or have any suggestions, please post them on the [Issues Pa
 TDV uses XAudio2 to output sound. XAudio2 is not guaranteed to exist on all systems, no matter how new. If you get an XAudio2 or DirectX error at startup, please download and install the [DirectX Web Installer from Microsoft](https://www.microsoft.com/en-us/download/details.aspx?id=35). TDV also requires .NET framework 4.7.2 or higher, which you should already have as part of regular Windows updates.
 
 ### I just want to play it
-If all you want is the executable and supporting files and you're not interested in the source code, you can always [download the latest version here](https://github.com/munawarb/Three-D-Velocity-Binaries/archive/master.zip).
+If all you want is the executable and supporting files and you're not interested in the source code, you can always [download the original distribution here](https://github.com/munawarb/Three-D-Velocity-Binaries/archive/master.zip).
 
 The zip file contains the TDV executable, all sounds, and the server executable. Run the file tdv.exe to start Three-D Velocity.
 
-### I just want the source code
-If you just want the source code without the TDV executable and media files, use the git clone command, like this:
-```
-git clone https://github.com/munawarb/Three-D-Velocity.git
-```
+### Building the Windows restoration
 
-Three-D Velocity is written in C#.NET. You will need an IDE that supports Visual Studio 2019 solutions, and .NET Framework 4.7.2 or higher to compile the project. You can get a copy of Visual Studio 2019 Community Edition from Microsoft. This is the recommended IDE. Visual Studio Community Edition is free. Open up the TDV/Three-D Velocity.sln solution in your C# IDE of choice and the project files will load. If you want to successfully run TDV, you must fetch the binaries submodule to include all dependencies and sound files.
+Clone the restoration branch normally. The repository includes the runtime assets.
 
-### I want everything!
-Now we're talking! If you want the whole thing which includes the source code and the huge binary release, use the git clone command, like this:
-```
-git clone --recursive https://github.com/munawarb/Three-D-Velocity.git
+```powershell
+git clone --branch restoration https://github.com/mg-bledig/Three-D-Velocity.git
 ```
 
-The `--recursive` option will tell Git to fetch the binaries submodule. It will be placed in TDV/Three-D-Velocity-Binaries
+Open `TDV/Three-D Velocity.sln` in Visual Studio 2022 with the .NET desktop workload and the .NET Framework 4.7.2 targeting pack. Restore NuGet packages and rebuild `Release | Any CPU`. Run `tdv.exe` from `artifacts/Release/AnyCPU/`.
 
-Three-D Velocity is written in C#.NET. You will need an IDE that supports Visual Studio 2019 solutions, and .NET Framework 4.7.2 or higher to compile the project. You can get a copy of Visual Studio 2019 Community Edition from Microsoft. This is the recommended IDE. Visual Studio Community Edition is free. All other dependencies such as SharpDX and Ogg Vorbis libraries are downloaded with the binaries submodule, which was downloaded for you already. The project solution already points to them. Open up the Three-D Velocity.sln solution in your C# IDE of choice and then build the solution. The executables will be placed in TDV/Three-D-Velocity-Binaries.
+The `assets/` directory contains `s/`, `maps/`, `tracks/`, `docs/`, both NVDA controller DLLs and `LICENSE` from [the original distribution](https://github.com/munawarb/Three-D-Velocity-Binaries/tree/8ca387d3a00bfaaf7283c499b398657a35cde8e5). The game project also stages Liam's `TDV/Audio/save_failed.wav` as `s/n/save_failed.wav`.
 
 ## The Multiplayer Server
-Yes, you read that correctly! TDV contains a multiplayer server so you can fight other aircraft online. If you want to run the server, run the file TDVServer.exe in the binary distribution. For those of you who have the source code, the source code for the server is located in TDV/TDVServer. If you compile the server, the executable will be placed in TDV/three-d-velocity-binaries.
+Yes, you read that correctly! TDV contains a multiplayer server so you can fight other aircraft online. If you want to run the server, run the file TDVServer.exe in the binary distribution. For those of you who have the source code, the source code for the server is located in TDV/TDVServer. If you compile the server, the executable will be placed in `artifacts/Release/AnyCPU/` for Release | Any CPU.
 
 To connect to someone else's server, launch the game and select "Multiplayer Mode" from the "Mode Selection" menu. You'll be asked for the IP address or domain to connect to, along with the call sign you wish to use on the server. You should allow ports 4444 and 4445 through your firewall, since these are the ports TDV will attempt to connect on.
 

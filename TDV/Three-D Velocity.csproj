@@ -348,28 +348,28 @@
   </ItemGroup>
   <!-- Stage only distribution assets. Build products and player data stay separate. -->
   <ItemGroup>
-    <Content Include="Three-D-Velocity-Binaries\s\**\*">
+    <Content Include="..\assets\s\**\*">
       <Link>s\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <!-- "Could not" from s/n/c2.wav followed by "Save game" from s/n/o_4.wav. -->
+    <!-- Liam recorded the save warning separately from the original assets. -->
     <Content Include="Audio\save_failed.wav">
       <Link>s\n\save_failed.wav</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Three-D-Velocity-Binaries\maps\**\*">
+    <Content Include="..\assets\maps\**\*">
       <Link>maps\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Three-D-Velocity-Binaries\tracks\**\*">
+    <Content Include="..\assets\tracks\**\*">
       <Link>tracks\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Three-D-Velocity-Binaries\docs\**\*">
+    <Content Include="..\assets\docs\**\*">
       <Link>docs\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Three-D-Velocity-Binaries\nvdaControllerClient32.dll;Three-D-Velocity-Binaries\nvdaControllerClient64.dll;Three-D-Velocity-Binaries\LICENSE">
+    <Content Include="..\assets\nvdaControllerClient32.dll;..\assets\nvdaControllerClient64.dll;..\assets\LICENSE">
       <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

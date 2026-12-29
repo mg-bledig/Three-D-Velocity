@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# Keep the imported runtime assets byte-identical on Windows and other platforms.
+assets/** -text
+
 # Aircraft.cs is stored with CRLF in Git. Treat the CR as part of the line ending.
 TDV/Aircraft.cs whitespace=cr-at-eol
 

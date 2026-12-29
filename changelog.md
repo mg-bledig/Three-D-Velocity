@@ -3,6 +3,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 
 ## Unreleased
 
+- Windows builds now include the original runtime assets directly from this repository. A separate binaries submodule is no longer required.
 - Racing now keeps the reset heading on the next lap. Turning toward a target no longer triggers the speedbrake when you reach or pass it.
 - Racing turn cues are 3 dB louder and play at listener height in both cockpit and exterior views.
 - The player's gun now uses one continuous sound per burst and stops on release, weapon change or empty ammunition. Cleanup can no longer dispose the sound during a play call.
