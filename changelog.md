@@ -6,6 +6,7 @@ This changelog covers updates to Three-D Velocity since the game became open sou
 
 This Windows restoration of Munawar Bijani’s original Three-D Velocity focuses on code fixes and reliability. It adds no new gameplay features. We plan to modernize the codebase before adding new features.
 
+- The Windows game and dedicated server now check for published restoration releases. Updates preserve your saves and settings, and the installer restores replaced files if installation fails.
 - Windows builds now include the original runtime assets directly from this repository. A separate binaries submodule is no longer required.
 - Racing now keeps the reset heading on the next lap. Turning toward a target no longer triggers the speedbrake when you reach or pass it.
 - Racing turn cues are 3 dB louder and play at listener height in both cockpit and exterior views.

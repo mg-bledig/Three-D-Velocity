@@ -35,7 +35,7 @@ namespace TDV.Addendums
 		{
 			get
 			{
-				return Assembly.GetExecutingAssembly().GetName().Version.ToString();
+				return ReleaseVersion.Number;
 			}
 		}
 	} //class

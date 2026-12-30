@@ -14,7 +14,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -24,7 +23,10 @@ namespace TDV
 
 	public class Common
 	{
-		public static String applicationVersion = Assembly.GetExecutingAssembly().GetName().Version.Major + "." + Assembly.GetExecutingAssembly().GetName().Version.Minor;
+		public static readonly string applicationVersion = ReleaseVersion.Number;
+		// Mission files store a single-precision format marker independent of the release number.
+		private const float MissionSaveVersion = 2.44f;
+
 		/// <summary>
 		/// The time between frame updates, measured in seconds.
 		/// </summary>
@@ -1192,7 +1194,7 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 			try {
 				using (stream)
 				using (var w = new BinaryWriter(stream)) {
-					w.Write(float.Parse(applicationVersion, CultureInfo.InvariantCulture.NumberFormat));
+					w.Write(MissionSaveVersion);
 					Mission.save(w);
 					// Each object saves its own projectiles. Use one snapshot for the count and records.
 					var objects = Interaction.getNonWeaponSnapshot();
@@ -1220,7 +1222,7 @@ Answering 'Yes' will also delete your joystick calibration data if you have your
 		private static bool validMissionSave(BinaryReader r)
 		{
 			float savedVersion = r.ReadSingle();
-			if (!(savedVersion >= 2.4f && savedVersion <= float.Parse(applicationVersion, CultureInfo.InvariantCulture)))
+			if (!(savedVersion >= 2.4f && savedVersion <= MissionSaveVersion))
 				return false;
 
 			// Mission.save: stage, three flag/count pairs, Julius state and reinforcement state.

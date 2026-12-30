@@ -9,16 +9,13 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
-using System.Text;
 using System.Net; //for IPAddress
 using System.Net.Sockets; //for TcpClient and listener
 using System.Collections; //for ArrayList
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
-using System.Globalization;
 
 namespace TDVServer
 {
@@ -325,11 +322,8 @@ namespace TDVServer
 
 	public static class Server
 	{
-		private static String serverVersion = "";
-		private static int lastProgress;
-		private static bool completedDownload, error;
+		private const string serverVersion = ReleaseVersion.Number;
 		public delegate void gameFinishedHandler(Game sender);
-		private static WebClient webClient;
 		private static List<Player> returns;
 		private static bool testing = false;
 		private static volatile bool crash = false;
@@ -357,9 +351,6 @@ namespace TDVServer
 			fileLock = new Object();
 			chatFileLocker = new Object();
 			createLogs();
-			Assembly execAssembly = Assembly.GetCallingAssembly();
-			AssemblyName name = execAssembly.GetName();
-			serverVersion = name.Version.Major.ToString() + "." + name.Version.Minor.ToString();
 			output(LoggingLevels.indiscriminate, "Running server version " + serverVersion);
 			int cliTrack = 0;
 
@@ -403,17 +394,8 @@ namespace TDVServer
 				}
 				cliTrack++;
 			}
-			if (isUpdating()) {
-				while (!completedDownload)
-					Thread.Sleep(500);
-				if (error)
-					output(LoggingLevels.error, "An error occurred during the download of an update. Could not complete update.");
-				else {
-					output(LoggingLevels.info, "Shutting down server to apply update");
-					System.Diagnostics.Process.Start("Updater.exe", "TDVServer.exe");
-					return;
-				}
-			}
+			if (startWindowsUpdate())
+				return;
 			dayMsg = "";
 			loadSettings();
 			inputThread = new Thread(inputHandler) { IsBackground = true };
@@ -1472,90 +1454,27 @@ namespace TDVServer
 			s.Close();
 		}
 
-		/// <summary>
-		/// Indicates whether this version is updating or not. If it is, the file will have already started
-		/// downloading when this method returns.
-		/// </summary>
-		/// <returns>True if updating, false otherwise</returns>
-		private static bool isUpdating()
+		private static bool startWindowsUpdate()
 		{
-			DateTime now = DateTime.Now;
-			String updatever = getPageContent("https://raw.githubusercontent.com/munawarb/Three-D-Velocity/master/version");
-			if (updatever.Equals("failed"))
+			if (WindowsUpdate.AfterRestart() || Console.IsInputRedirected)
 				return false;
-			float newVersion = float.Parse(updatever, CultureInfo.InvariantCulture.NumberFormat);
-			float oldVersion = float.Parse(serverVersion, CultureInfo.InvariantCulture.NumberFormat);
-			if (oldVersion < newVersion) {
-				Console.Write("Three-D Velocity version " + newVersion + " is available. You are running version " + oldVersion + ". Would you like to download version " + newVersion + " now? (y/n):");
-				String input = System.Console.ReadLine().Trim().ToLower();
-				if (input.Equals("y")) {
-					updateTo(serverVersion, updatever, null);
-					return true;
-				} else
-					return false;
-			}
-			return false;
-		}
-
-		/// <summary>
-		/// Asks the user to confirm an update.
-		/// </summary>
-		/// <param name="from">The currently running version</param>
-		/// <param name="to">The version to which the user will be updated</param>
-		/// <param name="comments">Any comments such as update history. Can be null</param>
-		private static void updateTo(String from, String to, String comments)
-		{
-			output(LoggingLevels.indiscriminate, "Downloading update...");
-			downloadUpdate("https://github.com/munawarb/Three-D-Velocity-Binaries/archive/master.zip", "Three-D-Velocity-Binaries-master.zip");
-		}
-
-		/// <summary>
-		/// Downloads an update
-		/// </summary>
-		/// <param name="url">The URL of the file to download. The domain is prepended</param>
-		/// <param name="localPath">The file name to store the update in. It will be housed in the program data directory</param>
-		private static void downloadUpdate(String url, String localPath)
-		{
-			if (webClient == null)
-				webClient = new WebClient();
-			ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-			webClient.DownloadFileCompleted += new System.ComponentModel.AsyncCompletedEventHandler(downloadComplete);
-			webClient.DownloadProgressChanged += new DownloadProgressChangedEventHandler(progressUpdated);
-			webClient.DownloadFileAsync(new Uri(url), localPath);
-		}
-
-		private static void progressUpdated(Object sender, DownloadProgressChangedEventArgs e)
-		{
-			if (e.ProgressPercentage != lastProgress && e.ProgressPercentage % 5 == 0) {
-				lastProgress = e.ProgressPercentage;
-				output(LoggingLevels.indiscriminate, e.ProgressPercentage + " percent complete");
-			}
-		}
-
-		private static void downloadComplete(Object sender, System.ComponentModel.AsyncCompletedEventArgs e)
-		{
-			if (e.Error != null)
-				error = true;
-			completedDownload = true;
-		}
-
-		private static String
-				getPageContent(String url)
-		{
+			var update = WindowsUpdate.LatestRelease();
+			if (update == null)
+				return false;
+			Console.Write("Three-D Velocity " + update.Number + " is available. You are running "
+				+ serverVersion + ". Download the Windows update and restart now? (y/n): ");
+			if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
+				return false;
 			try {
-				if (webClient == null)
-					webClient = new WebClient();
-				byte[] output = webClient.DownloadData(url);
-				StringBuilder str = new StringBuilder();
-				foreach (byte b in output)
-					str.Append(
-						(char)b);
-				return str.ToString();
-			}
-			catch (System.Net.WebException) {
-				return "failed";
+				update.Start("TDVServer.exe", percent => {
+					if (percent % 5 == 0)
+						Console.WriteLine("Downloading update: " + percent + "%");
+				});
+				return true;
+			} catch (Exception e) {
+				output(LoggingLevels.error, "Update failed. Starting current server. " + e.Message);
+				return false;
 			}
 		}
-
 	}    //class
 } //namespace

@@ -59,14 +59,14 @@ Three-D Velocity picks up after the first attempt failed. The player acts as Lie
 There's a training mode in the game that will help you get familiar with the basic concepts of TDV. [Full documentation can be found here.](http://htmlpreview.github.io/?https://github.com/munawarb/Three-D-Velocity-Binaries/blob/master/docs/documentation.htm)
 
 ## What's new
-The latest version is 2.44, released on 09/10/2019. If you'd like to check out a list of new features, you can view the [change log here](changelog.md). When you download the binary distribution, you're always getting the most recent version noted in the change log. The Master branch might incorporate code that hasn't made it into the binary release yet.
+See the [changelog](changelog.md) for the Windows restoration changes in v2.44.1 and earlier release notes.
 
 ### Updating From Previous Versions
-TDV comes with an auto updater. If you're running an older version, the game will download and install the latest update for you. For this reason, I advise against extracting TDV to a write-protected directory.
+For the first restoration install, extract the Windows ZIP into a new writable folder. Older versions check the original distribution and will not offer the restoration.
 
-If you're not prompted to install the update after the logo plays, delete `settings.tdv` in the `data` directory in the TDV root directory. The updater checks periodically for updates but not every time you launch the game, so you can delete your settings file to reset the timer.
+The game and interactive dedicated server check the [latest stable GitHub release](https://github.com/mg-bledig/Three-D-Velocity/releases/latest). Close other copies of the game and server before accepting an update. The installer preserves the data folder and server settings, then restarts the application that requested the update. A server with redirected input skips the interactive check.
 
-To get feedback during the update process, turn on "progress bar announcements" in your screen reader; otherwise, the update will download silently.
+For maintainers, publish a stable release tagged `v2.44.1` with one Windows asset named `Three-D-Velocity-v2.44.1-Windows.zip`. Substitute the same three-part version in both names for future releases. Put the game, server, updater, libraries, configuration files, runtime assets, license and changelog directly at the ZIP root with their normal relative paths. Omit the player profile, source files, debug symbols and any enclosing folder. The updater checks the release asset's size and GitHub SHA-256 digest. The repository's `version` file and GitHub's automatic source archives are not update feeds.
 
 ## Downloading The Game
 There are several ways to download TDV, depending on your situation and what you want.
@@ -77,9 +77,7 @@ If you find any bugs or have any suggestions, please post them on the [Issues Pa
 TDV uses XAudio2 to output sound. XAudio2 is not guaranteed to exist on all systems, no matter how new. If you get an XAudio2 or DirectX error at startup, please download and install the [DirectX Web Installer from Microsoft](https://www.microsoft.com/en-us/download/details.aspx?id=35). TDV also requires .NET framework 4.7.2 or higher, which you should already have as part of regular Windows updates.
 
 ### I just want to play it
-If all you want is the executable and supporting files and you're not interested in the source code, you can always [download the original distribution here](https://github.com/munawarb/Three-D-Velocity-Binaries/archive/master.zip).
-
-The zip file contains the TDV executable, all sounds, and the server executable. Run the file tdv.exe to start Three-D Velocity.
+Download the Windows ZIP from [Releases](https://github.com/mg-bledig/Three-D-Velocity/releases). Extract the ZIP and run `tdv.exe` from the extracted folder. The same ZIP includes `TDVServer.exe` for hosting multiplayer games.
 
 ### Building the Windows restoration
 

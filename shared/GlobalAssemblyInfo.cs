@@ -18,6 +18,19 @@ using System.Runtime.InteropServices;
 //
 // You can specify all the values or you can default the Build and Revision Numbers 
 // by using the '*' as shown below:
-[assembly: AssemblyVersion("2.44")]
-[assembly: AssemblyFileVersion("2.44")]
+[assembly: AssemblyVersion(ReleaseVersion.Number)]
+[assembly: AssemblyFileVersion(ReleaseVersion.Number)]
+[assembly: AssemblyInformationalVersion(ReleaseVersion.Number)]
 [assembly: CLSCompliant(false)]
+
+internal static class ReleaseVersion
+{
+	internal const string Number = "2.44.1";
+
+	internal static bool IsNewer(string remote)
+	{
+		Version available;
+		return Version.TryParse(remote?.Trim(), out available)
+			&& available > typeof(ReleaseVersion).Assembly.GetName().Version;
+	}
+}
