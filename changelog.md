@@ -1,13 +1,16 @@
 # What's New
-On this page you'll find a list of all updates made to Three-D Velocity since it's open-source push on January 21, 2017. The binary distribution incorporates all of the changes listed here. The Master branch might be ahead of this change log.
 
-## Unreleased
+This changelog covers updates to Three-D Velocity since the game became open source on January 21, 2017.
+
+## v2.44.1
+
+This Windows restoration of Munawar Bijani’s original Three-D Velocity focuses on code fixes and reliability. It adds no new gameplay features. We plan to modernize the codebase before adding new features.
 
 - Windows builds now include the original runtime assets directly from this repository. A separate binaries submodule is no longer required.
 - Racing now keeps the reset heading on the next lap. Turning toward a target no longer triggers the speedbrake when you reach or pass it.
 - Racing turn cues are 3 dB louder and play at listener height in both cockpit and exterior views.
 - The player's gun now uses one continuous sound per burst and stops on release, weapon change or empty ammunition. Cleanup can no longer dispose the sound during a play call.
-- If the weapons pause times out or a story save cannot be written, the game announces the failure and returns you to flight with the previous slot intact.
+- If the weapons pause times out or a story save cannot be written, the game announces the failure and returns you to flight with the previous slot intact. The recorded save-failure warning now uses a clearer American English voice.
 - Mission saves now preserve in-flight missile interceptors and reconnect them to the correct cruise missiles on load.
 - Simulator scores are saved safely in mission.tdv. If the record is incomplete, the game warns you and leaves it untouched.
 
@@ -33,6 +36,7 @@ On this page you'll find a list of all updates made to Three-D Velocity since it
 - Fixed a crash when remapping keyboard controls with recorded self-voicing.
 - A failed save write leaves the previous save in the slot intact.
 - The game checks mission saves before loading. If it rejects a damaged or incompatible save, the current mission remains playable.
+- Training now resets between flights. You can complete Training again without restarting the game.
 - Training now continues if you shoot down a practice fighter before the instruction to fire.
 - A successful landing now completes Training even if you missed an approach step.
 - F2 now reports true airspeed in knots during climbs and descents.
