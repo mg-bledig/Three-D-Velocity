@@ -21,6 +21,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build the Windows solution
-        run: msbuild "TDV/Three-D Velocity.sln" /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+        run: msbuild "TDV/Three-D Velocity.sln" /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release '/p:Platform=Any CPU'
       - name: Verify server startup, login and shutdown
         run: python tests/server_smoke_test.py artifacts/Release/AnyCPU/TDVServer.exe
