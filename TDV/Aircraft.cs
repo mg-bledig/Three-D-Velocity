@@ -1788,8 +1788,13 @@ namespace TDV
 				} //if !AI
 			} else if (cause == Interaction.Cause.destroyedByImpact
 				|| cause == Interaction.Cause.stalled) {
-				if (!isAI)
+				if (!isAI) {
 					terminateInput();
+					muteEngines();
+					afStart?.stop();
+					afFlame?.stop();
+					afEnd?.stop();
+				}
 				if (isSender()) {
 					speak("You made a pilot error");
 					sMessage = name + " made a pilot error";
